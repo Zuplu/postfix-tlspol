@@ -34,7 +34,7 @@ func Question(m *dns.Msg) (z string, t uint16) {
 
 // IsRRset reports whether a set of RRs is a valid RRset as defined by RFC 2181.
 // This means the RRs need to have the same type, name, and class. Duplicate RRs are not detected.
-// See [codeberg.org/miekg/dns.RRset] if you need to sort an RRset.
+// See [dns.RRset] if you need to sort an RRset.
 func IsRRset(rrset []dns.RR) bool {
 	if len(rrset) == 0 {
 		return false
@@ -67,7 +67,7 @@ func IsTransfer(m *dns.Msg) uint16 {
 	}
 }
 
-// IsTSIG returns the TSIG record from the pseudo section. It returns nil if not found.
+// IsTSIG returns the [dns.TSIG] record from the pseudo section. It returns nil if not found.
 func IsTSIG(m *dns.Msg) *dns.TSIG {
 	for i := 0; i < len(m.Pseudo); i++ {
 		if _, ok := m.Pseudo[i].(*dns.TSIG); ok {
