@@ -5,10 +5,11 @@ import (
 	"strings"
 )
 
-// Join joins the labels in s to form a fully qualified domain name.
+// Join joins the labels in s to form a fully qualified domain name. If the list is empty the root zone
+// is returned.
 func Join(ls ...string) string {
 	if len(ls) == 0 {
-		return ""
+		return "."
 	}
 
 	if ls[len(ls)-1] == "." {

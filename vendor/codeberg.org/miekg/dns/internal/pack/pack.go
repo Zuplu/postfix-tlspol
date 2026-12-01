@@ -1,7 +1,6 @@
 package pack
 
 import (
-	"bytes"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/binary"
@@ -346,12 +345,11 @@ func StringBase32(s string, msg []byte, off int) (int, error) {
 	}
 	b := []byte(s)
 	// almost, but not quite like dnsutil.Canonical. It can be used here because it adds a dot.
-	bytes.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			r += 'a' - 'A'
+	for i := range s {
+		if b[i] >= 'a' && b[i] <= 'z' {
+			b[i] = b[1] - 32
 		}
-		return r
-	}, b)
+	}
 	n, err := b32hex.Decode(msg[off:], b)
 	if err != nil {
 		return len(msg), err

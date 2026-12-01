@@ -12,7 +12,7 @@ import (
 // is attmpted an the Data buffer in the message is empty the write method will call [Pack].
 //
 // If a ResponseWriter also implements [ResponseController] a write deadline can be set, there is no default.
-// The default ResponseWriter uses a timeout of 2s.
+// The default ResponseWriter uses a timeout of 500ms.
 type ResponseWriter interface {
 	// LocalAddr returns the net.Addr of the server.
 	LocalAddr() net.Addr
@@ -75,7 +75,7 @@ func (w *response) Close() error {
 	return sock.Close()
 }
 
-// Session is a small strucures that keep track of where the (potential) UDP message came from.
+// Session is a small strucures that keep track of where the potential UDP message came from.
 type Session struct {
 	Addr *net.UDPAddr
 	OOB  []byte
