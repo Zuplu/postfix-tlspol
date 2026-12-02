@@ -136,7 +136,7 @@ func dnsutilIsName(s string) bool {
 		return false
 	}
 
-	const lenmsg = 256
+	const lenmsg = 254
 	ls := len(s)
 
 	if ls == 1 && s[0] == '.' {
@@ -216,8 +216,7 @@ func dnsutilStringToTime(s string) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	mod := max(t/maxSerialIncrement-1, 0)
-	return uint32(t - mod*maxSerialIncrement), nil
+	return uint32(t), nil
 }
 
 // Absolute takes the name and origin and appends the origin to the name. This takes the RFC 1035 presentation
