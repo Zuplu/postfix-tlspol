@@ -61,3 +61,9 @@ func SetReply(m *dns.Msg) *dns.Msg {
 	m.Data = m.Data[:0]
 	return m
 }
+
+// IsFlags tells if the message m has flags that indicate an ENDS0 [dns.OPT] record, these are things like a larger
+// message size or the Security bit (DO) for example. Use len(m.Pseudo) to check if actual [dns.EDNS0] options are set.
+func IsFlags(m *dns.Msg) bool {
+	return m.UDPSize > dns.MinMsgSize || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 || m.Rcode > 0xF || m.Version > 0
+}

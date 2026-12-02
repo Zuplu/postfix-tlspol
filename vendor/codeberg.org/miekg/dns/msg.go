@@ -8,6 +8,7 @@ import (
 	"iter"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strconv"
 
@@ -100,11 +101,27 @@ func packQuestion(rr RR, msg []byte, off int, compression map[string]uint16) (of
 	return off, nil
 }
 
+// isZeroData reports whether rr, that has class ANY or NONE, has no rdata and must be packed without it. This is
+// for dynamic updates, RFC 2136, where such an RR can have an RDLENGTH of zero.
+func isZeroData(rr RR) bool {
+	data := rr.Data()
+	if data == nil { // For meta RRs this is so, return false for these, and pack them normally.
+		return false
+	}
+	// this test is only done in specific case when the class is indicating a dynamic update removal
+	return reflect.ValueOf(data).IsZero()
+}
+
 func packRR(rr RR, msg []byte, off int, compression map[string]uint16) (headerEnd int, off1 int, err error) {
 	rrtype := RRToType(rr)
-	headerEnd, err = rr.Header().packHeader(msg, off, rrtype, compression)
+	hdr := rr.Header()
+	headerEnd, err = hdr.packHeader(msg, off, rrtype, compression)
 	if err != nil {
 		return headerEnd, len(msg), err
+	}
+	if (hdr.Class == ClassANY || hdr.Class == ClassNONE) && isZeroData(rr) { // isZeroData is slow because reflection, but not used in the normal hot path
+		binary.BigEndian.PutUint16(msg[headerEnd-2:], 0) // Set RDLENGTH to 0.
+		return headerEnd, headerEnd, nil
 	}
 	off1, err = zpack(rr, msg, headerEnd, compression)
 	if err != nil {
@@ -113,8 +130,7 @@ func packRR(rr RR, msg []byte, off int, compression map[string]uint16) (headerEn
 
 	rdlength := off1 - headerEnd
 	if rdlength <= MaxMsgSize { // overflow
-		// The RDLENGTH field is the last field in the header and we set it here.
-		binary.BigEndian.PutUint16(msg[headerEnd-2:], uint16(rdlength))
+		binary.BigEndian.PutUint16(msg[headerEnd-2:], uint16(rdlength)) // The RDLENGTH field is the last field in the header and we set it here.
 		return headerEnd, off1, nil
 	}
 
@@ -243,7 +259,7 @@ func (m *Msg) Pack() error {
 	}
 
 	var opt *OPT
-	if m.UDPSize > MinMsgSize || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 || m.Rcode > 0xF || m.Version > 0 {
+	if isFlags(m) {
 		opt = &OPT{Hdr: Header{Name: "."}, Options: make([]EDNS0, 0, 2)}
 	}
 	if m.Rcode > 0xF {
@@ -421,12 +437,15 @@ Rest:
 	// Check for the OPT/TSIG/SIG RR and move it to the Pseudo section.
 	m.Pseudo = m.Pseudo[:0] // Reset pseudo as we need to fill it from the Extra section.
 	counts = 0              // reuse counts, use the two 32 bit halves
+	// An error from here on must not return, as the nil sentinels put in m.Extra are deleted after the loop.
+Pseudo:
 	for i := len(m.Extra) - 1; i >= 0; i-- {
 
 		switch opt := m.Extra[i].(type) {
 		case *OPT:
 			if uint32(counts) > 0 {
-				return unpack.Errorf("multiple OPT RRs")
+				err = unpack.Errorf("multiple OPT RRs")
+				break Pseudo
 			}
 
 			m.Security = opt.security()
@@ -450,7 +469,8 @@ Rest:
 
 		case *TSIG, *SIG:
 			if uint32(counts>>32) > 0 {
-				return unpack.Errorf("multiple TSIG/SIG RRs")
+				err = unpack.Errorf("multiple TSIG/SIG RRs")
+				break Pseudo
 			}
 
 			m.Pseudo = append([]RR{m.Extra[i]}, m.Pseudo...)
@@ -459,15 +479,15 @@ Rest:
 			counts += 1 << 32
 		}
 	}
-	if !s.Empty() {
-		return unpack.Errorf("%d more octets", len(s.String))
+	if err == nil && !s.Empty() {
+		err = unpack.Errorf("%d more octets", len(s.String))
 	}
 
 	// TODO(miek): might it be possible, to do this in the loop - I've tried, but switching elements while
 	// looping remained problematic. For now, another loop over m.Extra.
 	m.Extra = slices.DeleteFunc(m.Extra, func(rr RR) bool { return rr == nil })
 
-	return nil
+	return err
 }
 
 // Convert a complete message to a string with dig-like output. String also looks at the [Msg.Options] and
@@ -481,7 +501,7 @@ func (m *Msg) String() string {
 
 	sb.WriteString(m.MsgHeader.String())
 	// if core EDNS flags are set, we print this (flags are already handled in MsgHeader)
-	if m.UDPSize > 0 || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 {
+	if isFlags(m) {
 		sb.WriteString(";; EDNS, version: ")
 		sb.WriteString(strconv.Itoa(int(m.Version)))
 		sb.WriteString(", udp: ")
@@ -600,11 +620,16 @@ func (m *Msg) String() string {
 	return s
 }
 
+// isFlags is dnsutil.IsFlags.
+func isFlags(m *Msg) bool {
+	return m.UDPSize > MinMsgSize || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 || m.Rcode > 0xF || m.Version > 0
+}
+
 // isPseudo returns (1 or 2) if we should have a pseudo section in this message, or not (0). It returns an
 // int becuse we need that number of the Extra section sizing.
 func (m *Msg) isPseudo() int {
 	n := 0
-	if m.UDPSize > MinMsgSize || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 || m.Rcode > 0xF || m.Version > 0 {
+	if isFlags(m) {
 		n = 1
 	}
 	lp := len(m.Pseudo)
@@ -651,7 +676,7 @@ func (m *Msg) Len() int {
 
 	// isPseudo call is basically already done in the above loop where we get the length, only things left
 	// are the extra checks we do here. See [isPseudo] and keep in sync.
-	if len(m.Pseudo) > 0 || m.UDPSize > MinMsgSize || m.Security || m.CompactAnswers || m.Delegation || m.Flags > 0 || m.Rcode > 0xF || m.Version > 0 {
+	if len(m.Pseudo) > 0 || isFlags(m) {
 		// If we find things in pseudo we get an OPT RR (fix length) plus the length of the option. OPT is always 11, 10 + "." (root label)
 		// In case of only a TSIG/SIG0 we overestimate, but because of speed we don't want to the full i.Pseudo check.
 		l += minHeaderSize

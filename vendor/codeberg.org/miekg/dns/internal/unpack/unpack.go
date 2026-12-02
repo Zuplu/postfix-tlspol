@@ -22,7 +22,7 @@ const (
 	// maximum wire length of a domain name is 255 octets (see above), with the
 	// maximum label length being 63. The wire format requires one extra byte over
 	// the presentation format.
-	maxNamePresentationLength = maxNameWireOctets - 1
+	maxNamePresentationLength = maxNameWireOctets - 2
 )
 
 func A(s *dnsnet.String) (netip.Addr, error) {
@@ -210,7 +210,7 @@ func MName(s *dnsnet.String, msgBuf []byte) (string, error) {
 			}
 
 			ln := len(name)
-			if wire+int(c) >= 2*maxNamePresentationLength {
+			if wire+int(c) >= maxNamePresentationLength {
 				return "", &Error{"mname exceeded max presentation length"}
 			}
 			wire += int(c) + 1

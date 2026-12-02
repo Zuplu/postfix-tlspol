@@ -20,6 +20,7 @@ import (
 // * rhs (rdata)
 // But we are lazy here, only the range is parsed *all* occurrences of $ after that are interpreted.
 func (zp *ZoneParser) generate(l dnslex.Lex) (RR, bool) {
+	first := l
 	token := l.Token
 	step := int64(1)
 	if i := strings.IndexByte(token, '/'); i >= 0 {
@@ -90,7 +91,9 @@ func (zp *ZoneParser) generate(l dnslex.Lex) (RR, bool) {
 	builderPool.Put(sb)
 	zp.sub = NewZoneParser(r, zp.origin, zp.file)
 	zp.sub.includeDepth, zp.sub.IncludeAllowFunc = zp.includeDepth, zp.IncludeAllowFunc
+	zp.sub.IncludeFS = zp.IncludeFS
 	zp.sub.generateDisallowed = true
+	zp.sub.generateEmpty = &first
 	zp.sub.SetDefaultTTL(3600)
 	return zp.subNext()
 }
@@ -184,7 +187,7 @@ func (r *generateReader) ReadByte() (byte, error) {
 			if errMsg != "" {
 				return 0, r.parseError(errMsg, si+3+sep)
 			}
-			if r.start+offset < 0 || r.end+offset > 1<<31-1 {
+			if offset < -r.start || offset > 1<<31-1-r.end { // prevent overflow
 				return 0, r.parseError("bad offset in $GENERATE", si+3+sep)
 			}
 

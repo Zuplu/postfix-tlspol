@@ -3,6 +3,7 @@ package dnslex
 import (
 	"bytes"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -52,7 +53,7 @@ type Lexer struct {
 	line   int
 	column int
 	brace  uint8
-	keys   uint8 // bit0: kQuote, bit1: kSpace, bit2: kCommt, bit3: kRRtype, bit4: kOwner, bit5: kNextL, bit6: kEol
+	keys   uint8 // bit0: kQuote, bit1: kSpace, bit2: kCommt, bit3: kRRtype, bit4: kOwner, bit5: kNextL, bit6: kEol, bit7: kJoin
 	tok    []byte
 
 	r       io.Reader
@@ -83,6 +84,7 @@ const (
 	kOwner
 	kNextL
 	kEOL
+	kJoin
 )
 
 func (zl *Lexer) SetKey(key uint8)   { zl.keys |= key }
@@ -96,6 +98,15 @@ func (zl *Lexer) Key(key uint8) bool { return zl.keys&key != 0 }
 // [Rrtype] or [Class].
 func (zl *Lexer) SetType() {
 	zl.SetKey(kRRtype)
+}
+
+// Join makes the lexer return what is left of the rdata as a single token, without the white space in it.
+// This is for the last field of an RR that may be split up, like the base64 of a signature or a key.
+func (zl *Lexer) Join() {
+	if zl.Key(kOwner) { // the newline is already seen, there is nothing left
+		return
+	}
+	zl.SetKey(kJoin)
 }
 
 // New returns a pointer to a new Lexer.
@@ -152,6 +163,10 @@ func (zl *Lexer) Err() error {
 
 	return zl.readErr
 }
+
+// Failed returns the [Error] token the lexer stopped on, and true. If the lexer has not seen an error, false
+// is returned. The lexer returns this token only once from Next, this is for when that one was not looked at.
+func (zl *Lexer) Failed() (Lex, bool) { return zl.l, zl.l.Value == Error }
 
 // plain are the bytes that have no special meaning for the lexer, they are just added to the token.
 var plain = func() (t [256]bool) {
@@ -262,7 +277,7 @@ func (zl *Lexer) Next() (Lex, bool) {
 				continue
 			}
 
-			if zl.Key(kCommt) {
+			if zl.Key(kCommt | kJoin) {
 				continue
 			}
 
@@ -317,7 +332,7 @@ func (zl *Lexer) Next() (Lex, bool) {
 
 			zl.SetKey(kCommt)
 
-			if len(zl.tok) > 0 {
+			if len(zl.tok) > 0 && !(zl.Key(kJoin) && zl.brace > 0) {
 				l.Value = String
 				l.Token = string(zl.tok)
 				return *l, true
@@ -342,9 +357,9 @@ func (zl *Lexer) Next() (Lex, bool) {
 
 			if zl.Key(kCommt) {
 				zl.ClearKey(kCommt)
-				zl.ClearKey(kRRtype)
 
 				if zl.brace == 0 {
+					zl.ClearKey(kRRtype | kJoin)
 					zl.SetKey(kOwner)
 
 					l.Value = Newline
@@ -371,7 +386,7 @@ func (zl *Lexer) Next() (Lex, bool) {
 				l.Value = Newline
 				l.Token = "\n"
 
-				zl.ClearKey(kRRtype)
+				zl.ClearKey(kRRtype | kJoin)
 				zl.SetKey(kOwner)
 
 				if retL.Value != EOF { // not empty
@@ -472,6 +487,9 @@ func (zl *Lexer) Next() (Lex, bool) {
 				// Take the ordinary bytes that follow in one go, instead of one per loop.
 				b := zl.buf[zl.pos:zl.end]
 				n := 0
+				for n+4 <= len(b) && plain[b[n]] && plain[b[n+1]] && plain[b[n+2]] && plain[b[n+3]] {
+					n += 4
+				}
 				for n < len(b) && plain[b[n]] {
 					n++
 				}
@@ -503,20 +521,26 @@ func (zl *Lexer) Next() (Lex, bool) {
 		return *l, true
 	}
 
+	if zl.Key(kQuote) {
+		l.Token = "unbalanced quote"
+		l.Value = Error
+		return *l, true
+	}
+
 	return Lex{Value: EOF}, false
 }
 
 // Extract the class number from CLASSxx
 func classToInt(token string) (uint16, bool) {
 	class, err := strconv.Atoi(token[5:])
-	return uint16(class), err == nil && class >= 0
+	return uint16(class), err == nil && class >= 0 && class <= math.MaxUint16
 }
 
 // Extract the rr number from TYPExxx. There is no length check, it is assumed the caller has checked the
 // prefix is at least "TYPE" (4)
 func TypeToInt(token string) (uint16, bool) {
 	typ, err := strconv.Atoi(token[4:])
-	return uint16(typ), err == nil && typ >= 0
+	return uint16(typ), err == nil && typ >= 0 && typ <= math.MaxUint16
 }
 
 // Discard discards the rest of the "line".
