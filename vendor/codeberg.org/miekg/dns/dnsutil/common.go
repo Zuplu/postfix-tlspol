@@ -13,6 +13,9 @@ func Common(a, b string) (n int) {
 	if a == "." || b == "." { // shortcut root, as we would return 1
 		return 0
 	}
+	if a == "" || b == "" {
+		return 0
+	}
 
 	lasta := len(a)
 	lastb := len(b)
