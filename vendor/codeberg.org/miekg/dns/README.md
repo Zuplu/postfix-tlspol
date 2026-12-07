@@ -76,12 +76,11 @@ The performance should be roughly 2-3x across the board compared to v1 (also see
   - The `cmd/reflect` server does ~510K/430K qps UDP/TCP respectively on the right hardware.
     - Since 49dee0cc I can get ~510K (UDP) qps on my laptop (M2/Asahi Linux), also see older commits 08931c58, 1766e44, 86b53fe and 06e5e0f.
       This needs `export GOGC=400` when running the benchmark to cut down a little on the GC.
-    - On my Dell XPS 17 (Intel) it is similar-ish (~510K/360K qps UDP/TCP).
-    - On my AMD (Ryzen 7 2700 - 16 core) it is ~310K/270K qps UDP/TCP (no GOCG=400 here).
+    - On my Dell XPS 17 (Intel) it is similar-ish; ~500K/360K qps UDP/TCP.
+    - On my AMD (Ryzen 7 2700 - 16 core) it is ~310K/270K qps UDP/TCP - an older CPU.
   - See `cmd/reflect` and do a `go build; make new.txt` to redo the performance test. Requires `dnsperf` to be installed.
-  - The SE zone (8M RRs) is parsed in \~5s (\~1.5M RR/s), the CH zones (15M RRs) is parsed in \~7s (\~2M RR/s).
-    The main difference being that SE use algorithm 8, and CH algorithm 13 (shorter RRSIGs).
-    See `cmd/parse`, tested with M2/Asahi Linux.
+  - The SE zone (8M RRs) is parsed in \~4s (\~1.8M RR/s), the CH zones (15M RRs) is parsed in \~7s (\~2.1M RR/s).
+    The main difference being that SE use algorithm 8, and CH algorithm 13 (slightly shorter RRSIGs). See `cmd/parse`.
 
 # Users
 
@@ -222,6 +221,7 @@ _all of them_ and _then some_
 - 7828 - TCP-keepalive EDNS0 Option
 - 7553 - URI record
 - 7719 - DNS Terminology
+- 7830 - The EDNS(0) Padding Option
 - 7858 - DNS over TLS: Initiation and Performance Considerations
 - 7871 - EDNS0 Client Subnet
 - 7873 - Domain Name System (DNS) Cookies
@@ -233,6 +233,7 @@ _all of them_ and _then some_
 - 8484 - DOH
 - 8499 - DNS Terminology
 - 8509 - DNSSEC Trusted Key Sentinel
+- 8624 - Algorithm Implementation Requirements and Usage Guidance for DNSSEC
 - 8659 - DNS Certification Authority Authorization (CAA) Resource Record
 - 8777 - DNS Reverse IP Automatic Multicast Tunneling (AMT) Discovery
 - 8906 - A Common Operational Problem in DNS Servers: Failure to Communicate

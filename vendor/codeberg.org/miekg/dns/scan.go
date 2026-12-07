@@ -158,6 +158,7 @@ type ZoneParser struct {
 
 	includeDepth       uint8
 	generateDisallowed bool
+	generateEmpty      *dnslex.Lex // set in a $GENERATE sub parser, until it returns an RR
 
 	r io.Reader
 	c *dnslex.Lexer
@@ -170,19 +171,16 @@ type ZoneParser struct {
 	// IncludeAllowFunc tells if and how includes are allowed.
 	IncludeAllowFunc
 
-	// IncludeFS provides an [fs.FS] to use when looking for the target of $INCLUDE directives.
-	// If nil, [os.Open] will be used.
+	// IncludeFS provides an [fs.FS] to use when looking for the target of $INCLUDE directives. If nil,
+	// [os.Open] will be used.
 	//
-	// When it is an on-disk FS, the ability of $INCLUDE to reach files from
-	// outside its root directory depends upon the FS implementation.  For
-	// instance, [os.DirFS] will refuse to open paths like "../../etc/passwd",
-	// however it will still follow links which may point anywhere on the system.
+	// When it is an on-disk FS, the ability of $INCLUDE to reach files from outside its root directory
+	// depends upon the FS implementation.  For instance, [os.DirFS] will refuse to open paths like
+	// "../../etc/passwd", however it will still follow links which may point anywhere on the system.
 	//
-	// FS paths are slash-separated on all systems, even Windows.  $INCLUDE paths
-	// containing other characters such as backslash and colon may be accepted as
-	// valid, but those characters will never be interpreted by an FS
-	// implementation as path element separators.  See [fs.ValidPath] for more
-	// details.
+	// FS paths are slash-separated on all systems, even Windows.  $INCLUDE paths containing other characters
+	// such as backslash and colon may be accepted as valid, but those characters will never be interpreted by
+	// an FS implementation as path element separators.  See [fs.ValidPath] for more details.
 	IncludeFS fs.FS
 
 	origin string
@@ -230,7 +228,9 @@ func (zp *ZoneParser) SetDefaultTTL(ttl uint32) {
 // abs resolves the parser's file name.
 func (zp *ZoneParser) abs() string {
 	if zp.path == "" {
-		zp.path, _ = filepath.Abs(zp.file)
+		if zp.file != "" {
+			zp.path, _ = filepath.Abs(zp.file)
+		}
 	}
 	return zp.path
 }
@@ -247,6 +247,11 @@ func (zp *ZoneParser) Err() error {
 		}
 	}
 
+	// The lexer stopped on an error, and no one looked at it, as otherwise parseErr would be set.
+	if l, ok := zp.c.Failed(); ok {
+		return &ParseError{file: zp.file, err: l.Token, lex: l}
+	}
+
 	return zp.c.Err()
 }
 
@@ -257,6 +262,7 @@ func (zp *ZoneParser) setParseError(err string, l dnslex.Lex) (RR, bool) {
 
 func (zp *ZoneParser) subNext() (RR, bool) {
 	if rr, ok := zp.sub.Next(); ok {
+		zp.sub.generateEmpty = nil
 		return rr, true
 	}
 
@@ -272,13 +278,20 @@ func (zp *ZoneParser) subNext() (RR, bool) {
 		return nil, false
 	}
 
+	// A $GENERATE that gave no RRs is an error. Without this a zone can make us recurse, via the zp.Next
+	// below, once for each such directive and run out of stack.
+	if l := zp.sub.generateEmpty; l != nil {
+		zp.sub = nil
+		return zp.setParseError("no RRs from $GENERATE directive", *l)
+	}
+
 	zp.sub = nil
 	return zp.Next()
 }
 
 // Next advances the parser to the next RR in the zone file and returns the ([RR], true).
 // It will return (nil, false) when the parsing stops, either by reaching the end of the input or an
-// error. After Next returns (nil, false), the Err method will return any error that occurred during parsing.
+// error. After Next returns (nil, false), the [ZoneParser.Err] method will return any error that occurred during parsing.
 func (zp *ZoneParser) Next() (RR, bool) {
 	if zp.parseErr != nil {
 		return nil, false
@@ -411,6 +424,10 @@ func (zp *ZoneParser) Next() (RR, bool) {
 
 			st = zExpectRdata
 		case zExpectRdata:
+			if zp.h.Name == "" {
+				// The line started with a blank, and there is no previous RR to take the owner name from.
+				return zp.setParseError("no owner name", l)
+			}
 			var (
 				rr             RR
 				parseAsRFC3597 bool
@@ -670,9 +687,12 @@ func (zp *ZoneParser) All() iter.Seq2[RR, error] {
 		for {
 			rr, ok := zp.Next()
 			if !ok {
-				break
+				if err := zp.Err(); err != nil {
+					yield(nil, err)
+				}
+				return
 			}
-			if !yield(rr, zp.Err()) {
+			if !yield(rr, nil) {
 				return
 			}
 		}
@@ -812,7 +832,7 @@ var DefaultIncludeAllowFunc IncludeAllowFunc = defaultIncludeAllowFunc
 
 func defaultIncludeAllowFunc(file, include string) bool {
 	if file == "" {
-		file = os.TempDir()
+		return false
 	}
 	up := ".." + string(os.PathSeparator)
 	rel, err := filepath.Rel(file, include)
