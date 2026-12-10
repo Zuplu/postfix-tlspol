@@ -60,7 +60,7 @@ func (e *ParseError) Error() (s string) {
 		e.err = e.wrappedErr.Error()
 	}
 	s += "dns: " + e.err + ": " + strconv.QuoteToASCII(e.lex.Token) + " at line: " +
-		strconv.Itoa(e.lex.Line) + ":" + strconv.Itoa(e.lex.Column)
+		strconv.Itoa(e.lex.Line) + ":" + strconv.Itoa(int(e.lex.Column))
 	return
 }
 
@@ -153,8 +153,9 @@ func readData(r io.Reader, rrtype uint16, origin ...string) (RDATA, error) {
 // Callers should not assume all returned data in a [RR] is
 // syntactically correct, e.g. illegal base64 in [RRSIG]s will be returned as-is.
 type ZoneParser struct {
-	h Header // rr header as we parse
-	t uint16 // type as we parse, not stored in the header
+	h     Header // rr header as we parse
+	owner string // the owner name as it is in the zone, that h.Name was made of
+	t     uint16 // type as we parse, not stored in the header
 
 	includeDepth       uint8
 	generateDisallowed bool
@@ -343,12 +344,14 @@ func (zp *ZoneParser) Next() (RR, bool) {
 
 				st = zExpectOwnerDir
 			case dnslex.Owner:
-				name := dnsutilAbsolute(l.Token, zp.origin)
-				if name == "" {
-					return zp.setParseError("bad owner name", l)
+				// Consecutive RRs often have the same owner name, then h.Name is still what we need.
+				if l.Token != zp.owner || zp.owner == "" {
+					name := dnsutilAbsolute(l.Token, zp.origin)
+					if name == "" {
+						return zp.setParseError("bad owner name", l)
+					}
+					zp.owner, zp.h.Name = l.Token, name
 				}
-
-				zp.h.Name = name
 
 				if !zp.c.Blank() {
 					return zp.setParseError("no blank after owner name", l)
@@ -602,6 +605,7 @@ func (zp *ZoneParser) Next() (RR, bool) {
 			}
 
 			zp.origin = name
+			zp.owner = "" // a relative owner name is now another name
 
 			st = zExpectOwnerDir
 		case zExpectDirGenerate:

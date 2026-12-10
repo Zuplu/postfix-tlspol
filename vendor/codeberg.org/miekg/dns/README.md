@@ -79,7 +79,7 @@ The performance should be roughly 2-3x across the board compared to v1 (also see
     - On my Dell XPS 17 (Intel) it is similar-ish; ~500K/360K qps UDP/TCP.
     - On my AMD (Ryzen 7 2700 - 16 core) it is ~310K/270K qps UDP/TCP - an older CPU.
   - See `cmd/reflect` and do a `go build; make new.txt` to redo the performance test. Requires `dnsperf` to be installed.
-  - The SE zone (8M RRs) is parsed in \~4s (\~1.8M RR/s), the CH zones (15M RRs) is parsed in \~7s (\~2.1M RR/s).
+  - The SE zone (8M RRs) is parsed in \~2s (\~2.8M RR/s), the CH zones (15M RRs) is parsed in \~4s (\~3.2M RR/s).
     The main difference being that SE use algorithm 8, and CH algorithm 13 (slightly shorter RRSIGs). See `cmd/parse`.
 
 # Users
@@ -217,6 +217,7 @@ _all of them_ and _then some_
 - 6975 - Algorithm Understanding in DNSSEC
 - 7043 - EUI48/EUI64 records
 - 7314 - DNS (EDNS) EXPIRE Option
+- 7344 - Automating DNSSEC Delegation Trust Maintenance
 - 7477 - CSYNC RR
 - 7828 - TCP-keepalive EDNS0 Option
 - 7553 - URI record

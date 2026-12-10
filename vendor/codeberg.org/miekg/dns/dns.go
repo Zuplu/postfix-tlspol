@@ -37,6 +37,9 @@ const (
 	MaxMsgSize = math.MaxUint16
 	// MsgHeaderSize is the length of the header in the DNS message.
 	MsgHeaderSize = 12
+	// MsgPrefixSize is the size of the length that sits in front of the message in [Msg.Data]. See RFC 1035,
+	// Section 4.2.2.
+	MsgPrefixSize = 2
 	// MaxSerialIncrement is the maximum difference between two serial numbers. See RFC 1982.
 	MaxSerialIncrement = math.MaxUint32 / 2 // 2147483647
 )
@@ -105,7 +108,7 @@ type Packer interface {
 	// (TLV) header.
 	Pack(msg []byte, off int) (int, error)
 	// Unpack unpacks the RR. Data is the byte slice that should contain the all the data for the RR.
-	Unpack(data []byte) error
+	Unpack(s *dnsnet.String) error
 }
 
 // Parser is used for custom RR types that are parsed from their text presentation.
@@ -294,6 +297,9 @@ type Msg struct {
 
 	// Data is the data of the message that was either received from the wire or is about to be send
 	// over the wire. Note that this data is a snapshot of the Msg when it was packed or unpacked.
+	//
+	// Data always starts with the length of the message, as 2 octets ([MsgPrefixSize]), just as a message
+	// is sent over TCP; the message itself is always Data[MsgPrefixSize:].
 	Data     []byte
 	hijacked atomic.Bool // pool's allocation has been hijacked by caller
 }

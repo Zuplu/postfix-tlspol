@@ -40,11 +40,18 @@ const (
 )
 
 type Lex struct {
-	Token  string // text of the token
-	Value  uint8  // value: String, Blank, etc.
+	Token string // text of the token
+	Info
+}
+
+// Info is what the lexer knows about a token. It is a struct of its own to keep Lex at 32 bytes without a
+// struct of more than four fields in it: up to that the compiler keeps a Lex in registers instead of copying
+// it through memory.
+type Info struct {
 	Line   int    // line in the file
-	Column int    // column in the file
+	Column uint32 // column in the file
 	Torc   uint16 // type or class as parsed in the lexer, we only need to look this up in the grammar
+	Value  uint8  // value: String, Blank, etc.
 }
 
 // Lexer tokenizes the zone data, so that the grammar implemented in ZoneParser can parse RRs out of an RFC
@@ -71,8 +78,8 @@ type Lexer struct {
 	stringToType  map[string]uint16
 	stringToClass map[string]uint16
 
-	owner  string      // the previous owner name
-	tokens *[64]string // the strings of TTL, class and type tokens we returned, see [Lexer.token], nil for short inputs.
+	owner  string     // the previous owner name
+	tokens *[64]token // the TTL, class and type tokens we returned, see [Lexer.token], nil for short inputs.
 }
 
 // Key bit definitions.
@@ -125,27 +132,45 @@ func New(r io.Reader, StringToType, StringToClass map[string]uint16) *Lexer {
 	}
 	zl.SetKey(kOwner)
 	if size == 4096 { // not worth it for a single RR
-		zl.tokens = new([64]string)
+		zl.tokens = new([64]token)
 	}
 	return zl
 }
 
-// token returns zl.tok as a string, for the tokens between the owner name and the rdata: the TTL, class and
-// type. A zone only has a few distinct ones, so we keep the strings we made, at an index derived from their
-// contents, and return such a string again when the token is equal to it, instead of allocating a new one.
-func (zl *Lexer) token() string {
+// token sets the Token, Value and Torc of l for zl.tok, a token between the owner name and the rdata: the TTL,
+// class or type. A zone only has a few distinct ones, so we keep what we made of them, at an index derived
+// from their contents. When the token is equal to the one we have, we use that instead of allocating a new
+// string and doing the lookups of typeOrCodeOrClass again.
+func (zl *Lexer) token(l *Lex) {
 	n := len(zl.tok)
 	if zl.tokens == nil || n == 0 {
-		return string(zl.tok)
+		l.Token = string(zl.tok)
+		zl.typeOrCodeOrClass(l)
+		return
 	}
 	// A cheap index: the length, and the first, middle and last byte.
 	// This is your typical multiply with primes to get a unique number.
 	i := uint(n)*131 + uint(zl.tok[0])*31 + uint(zl.tok[n/2])*7 + uint(zl.tok[n-1])
-	s := &zl.tokens[i%uint(len(zl.tokens))]
-	if *s != string(zl.tok) { // this comparison does not allocate
-		*s = string(zl.tok)
+	t := &zl.tokens[i%uint(len(zl.tokens))]
+	if t.s != string(zl.tok) { // this comparison does not allocate
+		l.Token = string(zl.tok)
+		zl.typeOrCodeOrClass(l)
+		if l.Value != Error { // an error has another Token
+			t.s, t.value, t.torc = l.Token, l.Value, l.Torc
+		}
+		return
 	}
-	return *s
+	l.Token, l.Value, l.Torc = t.s, t.value, t.torc
+	if t.value == Rrtype {
+		zl.SetKey(kRRtype)
+	}
+}
+
+// token is a token with what typeOrCodeOrClass made of it.
+type token struct {
+	s     string
+	value uint8
+	torc  uint16
 }
 
 // Exact makes the lexer consume no more of an [io.ByteReader] than the tokens it returns, by reading a single
@@ -263,11 +288,17 @@ func (zl *Lexer) Next() (Lex, bool) {
 		return Lex{Value: EOF}, false
 	}
 
+	if !zl.Key(kQuote | kCommt) {
+		if l, ok := zl.plain(); ok {
+			return l, true
+		}
+	}
+
 	zl.tok = zl.tok[:0]
 	escape := false
 
 	for x, ok := zl.readByte(); ok; x, ok = zl.readByte() {
-		l.Line, l.Column = zl.line, zl.column
+		l.Line, l.Column = zl.line, uint32(zl.column)
 
 		switch x {
 		case ' ', '\t':
@@ -297,8 +328,7 @@ func (zl *Lexer) Next() (Lex, bool) {
 					if zl.Key(kRRtype) {
 						l.Token = string(zl.tok)
 					} else {
-						l.Token = zl.token()
-						zl.typeOrCodeOrClass(l)
+						zl.token(l)
 					}
 					retL = *l
 				}
@@ -337,7 +367,7 @@ func (zl *Lexer) Next() (Lex, bool) {
 				l.Token = string(zl.tok)
 				return *l, true
 			}
-			l.Column = zl.skipComment()
+			l.Column = uint32(zl.skipComment())
 		case '\r':
 			escape = false
 
@@ -496,9 +526,9 @@ func (zl *Lexer) Next() (Lex, bool) {
 				zl.tok = append(zl.tok, b[:n]...)
 				zl.pos += n
 				zl.column += n
-				l.Column = zl.column
+				l.Column = uint32(zl.column)
 			} else {
-				l.Column = zl.skipComment()
+				l.Column = uint32(zl.skipComment())
 			}
 		}
 	}
@@ -528,6 +558,75 @@ func (zl *Lexer) Next() (Lex, bool) {
 	}
 
 	return Lex{Value: EOF}, false
+}
+
+// plain is the fast path of Next, for the most common token: one of plain bytes, that is completely in the
+// buffer and is followed by a blank or by the newline that ends the RR. It does what the loop in Next does for
+// such a token, without going through that loop for each byte. If the next token is not like this, false is
+// returned and nothing has changed.
+func (zl *Lexer) plain() (Lex, bool) {
+	b := zl.buf[zl.pos:zl.end]
+	i := 0
+	if zl.Key(kSpace | kJoin) { // these blanks are not a token
+		for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
+			i++
+		}
+	}
+	s := i
+	for i+4 <= len(b) && plain[b[i]] && plain[b[i+1]] && plain[b[i+2]] && plain[b[i+3]] {
+		i += 4
+	}
+	for i < len(b) && plain[b[i]] {
+		i++
+	}
+	if i == s || i == len(b) {
+		return Lex{}, false
+	}
+	nl := b[i] == '\n'
+	if nl && (zl.brace != 0 || !zl.Key(kRRtype)) || !nl && (b[i] != ' ' && b[i] != '\t' || zl.Key(kJoin)) {
+		return Lex{}, false
+	}
+
+	if zl.Key(kEOL) { // see readByte
+		zl.line++
+		zl.column = 0
+		zl.ClearKey(kEOL)
+	}
+	zl.pos += i + 1
+	zl.column += i
+	if !nl {
+		zl.column++
+	}
+
+	l := &zl.l
+	l.Line, l.Column = zl.line, uint32(zl.column)
+	l.Value = String
+	switch {
+	case zl.Key(kOwner) && s == 0:
+		if zl.owner != string(b[:i]) { // this comparison does not allocate
+			zl.owner = string(b[:i])
+		}
+		l.Token = zl.owner
+		l.Value = directive(l.Token)
+	case zl.Key(kRRtype):
+		l.Token = string(b[s:i])
+	default:
+		zl.tok = append(zl.tok[:0], b[s:i]...)
+		zl.token(l)
+	}
+	retL := *l
+
+	// What follows the token is returned by the next call.
+	if nl {
+		l.Value, l.Token = Newline, "\n"
+		zl.ClearKey(kRRtype | kJoin | kSpace) // kSpace: the token came after the blank
+		zl.SetKey(kOwner | kEOL | kNextL)
+		return retL, true
+	}
+	l.Value, l.Token = Blank, " "
+	zl.ClearKey(kOwner)
+	zl.SetKey(kSpace | kNextL)
+	return retL, true
 }
 
 // Extract the class number from CLASSxx

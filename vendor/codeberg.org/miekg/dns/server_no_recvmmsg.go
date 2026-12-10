@@ -29,8 +29,9 @@ func (srv *Server) listenUDP(pc net.PacketConn) {
 		}
 
 		r := &Msg{Data: srv.MsgPool.Get()}
-		n, _, src, err := xpc.ReadFrom(r.Data)
-		r.Data = r.Data[:n]
+		n, _, src, err := xpc.ReadFrom(r.Data[MsgPrefixSize:])
+		r.Data = r.Data[:MsgPrefixSize+n]
+		r.setLen()
 		if err != nil {
 			// here we can call MsgInvalidFunc, as we have one message, in case of ReadBatch we can't
 			// really, so also don't do that here.

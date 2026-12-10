@@ -8,6 +8,7 @@ package tlspol
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"os"
@@ -91,7 +92,11 @@ func TestVersionCheckRequestPrivacy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		query := &dns.Msg{Data: data}
+		if len(data) < dns.MsgHeaderSize || binary.BigEndian.Uint16(data) != 0 {
+			t.Fatal("DoH body must start with the zero DNS transaction ID")
+		}
+		prefix := binary.BigEndian.AppendUint16(nil, uint16(len(data)))
+		query := &dns.Msg{Data: append(prefix, data...)}
 		if err := query.Unpack(); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +117,7 @@ func TestVersionCheckRequestPrivacy(t *testing.T) {
 		if err := reply.Pack(); err != nil {
 			t.Fatal(err)
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/dns-message"}}, Body: io.NopCloser(bytes.NewReader(reply.Data))}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/dns-message"}}, Body: io.NopCloser(bytes.NewReader(reply.Data[dns.MsgPrefixSize:]))}, nil
 	})}
 	latest, err := queryLatestVersion(t.Context(), client, versionCheckResolvers[0], id)
 	if err != nil || latest != "1.16.0" {

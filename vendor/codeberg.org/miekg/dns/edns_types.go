@@ -658,8 +658,7 @@ func unpackOptionCode(option EDNS0, s *dnsnet.String) error {
 		return x.unpack(s)
 	}
 	if x, ok := option.(Packer); ok {
-		msg := []byte(s.String)
-		return x.Unpack(msg)
+		return x.Unpack(s)
 	}
 	return fmt.Errorf("dns: no option unpack defined")
 }

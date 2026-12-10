@@ -69,9 +69,10 @@ func TSIGSign(m *Msg, k TSIGSigner, options *TSIGOption) error {
 	tbuf = tbuf[:off]
 
 	m.Data = append(m.Data, tbuf...)
+	m.setLen()
 	options.RequestMAC = t.MAC
 
-	pack.Uint16(uint16(arcount+1), m.Data, msgArcount) // and +1 after we done for the new and improved TSIG that is added
+	pack.Uint16(uint16(arcount+1), m.Data[MsgPrefixSize:], msgArcount) // and +1 after we done for the new and improved TSIG that is added
 	return nil
 }
 
@@ -104,9 +105,9 @@ func TSIGVerify(m *Msg, k TSIGSigner, options *TSIGOption) error {
 	}
 
 	// restore msg ID, as the origID is used to calculate hash, and set in m.Data.
-	pack.Uint16(t.OrigID, m.Data, 0)
+	pack.Uint16(t.OrigID, m.Data[MsgPrefixSize:], 0)
 	defer func() {
-		pack.Uint16(m.ID, m.Data, 0)
+		pack.Uint16(m.ID, m.Data[MsgPrefixSize:], 0)
 	}()
 
 	macbuf, err := t.mac(m, *options)
@@ -130,7 +131,7 @@ func TSIGVerify(m *Msg, k TSIGSigner, options *TSIGOption) error {
 	if uint64(t.Fudge) < fudge {
 		return ErrTime
 	}
-	pack.Uint16(uint16(arcount+1), m.Data, msgArcount) // restore arcount
+	pack.Uint16(uint16(arcount+1), m.Data[MsgPrefixSize:], msgArcount) // restore arcount
 	options.RequestMAC = t.MAC
 	return nil
 }
@@ -166,20 +167,22 @@ func isTSIG(m *Msg) *TSIG {
 // setArcount cuts the last RR, the TSIG/SIG, from m.Data. Where that RR starts is taken from the counts in m.Data, and
 // not from the unpacked message, as what was unpacked says nothing about the order of the RRs in m.Data.
 func setArcount(m *Msg) int {
-	if len(m.Data) < MsgHeaderSize {
+	if len(m.Data) < MsgPrefixSize+MsgHeaderSize {
 		return -1
 	}
-	arcount := int(binary.BigEndian.Uint16(m.Data[msgArcount:])) - 1
+	msg := m.Data[MsgPrefixSize:]
+	arcount := int(binary.BigEndian.Uint16(msg[msgArcount:])) - 1
 	if arcount < 0 {
 		return -1
 	}
-	last := int(binary.BigEndian.Uint16(m.Data[6:])) + int(binary.BigEndian.Uint16(m.Data[8:])) + arcount
-	off := jump.To(last, m.Data) // skip question as 0th, is the first after question
+	last := int(binary.BigEndian.Uint16(msg[6:])) + int(binary.BigEndian.Uint16(msg[8:])) + arcount
+	off := jump.To(last, msg) // skip question as 0th, is the first after question
 	if off == 0 {
 		return -1
 	}
 
-	m.Data = m.Data[:off]
-	pack.Uint16(uint16(arcount), m.Data, msgArcount) // decrease additional section count, because we removed the TSIG/SIG
+	m.Data = m.Data[:MsgPrefixSize+off]
+	m.setLen()
+	pack.Uint16(uint16(arcount), msg, msgArcount) // decrease additional section count, because we removed the TSIG/SIG
 	return arcount
 }

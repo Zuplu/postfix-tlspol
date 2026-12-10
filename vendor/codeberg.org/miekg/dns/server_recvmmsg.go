@@ -59,8 +59,9 @@ func (srv *Server) listenUDP(pc net.PacketConn) {
 		wg.Add(n)
 		for i := range msgs[:n] {
 			r := &Msg{Data: srv.MsgPool.Get()}
-			copy(r.Data, msgs[i].Buffers[0][:msgs[i].N])
-			r.Data = r.Data[:msgs[i].N]
+			copy(r.Data[MsgPrefixSize:], msgs[i].Buffers[0][:msgs[i].N])
+			r.Data = r.Data[:MsgPrefixSize+msgs[i].N]
+			r.setLen()
 
 			oob := make([]byte, msgs[i].NN)
 			copy(oob, msgs[i].OOB[:msgs[i].NN])

@@ -109,7 +109,7 @@ Press _d_ for Docker when prompted or select it if a terminal UI appears.
 These requirements only apply if you use the non-Docker variant for installation, i. e. as a systemd service unit.
 
 - Postfix
-- Go 1.27.4 or newer
+- Go 1.27.5 or newer
 - Optional: a C compiler and linker, such as GCC, for PIE builds. Without one, the build warns and falls back to a static executable.
 - DNSSEC-validating DNS server (preferably on localhost)
 

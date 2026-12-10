@@ -106,7 +106,7 @@ func (rr *TSIG) mac(m *Msg, options TSIGOption) ([]byte, error) {
 		tsigvar = tsigvar[:n]
 	}
 
-	buf = append(buf, m.Data...)
+	buf = append(buf, m.Data[MsgPrefixSize:]...)
 	buf = append(buf, tsigvar...)
 	return buf, nil
 }

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base32"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -149,7 +150,8 @@ func queryLatestVersion(ctx context.Context, client *http.Client, endpoint, id s
 	if err := query.Pack(); err != nil {
 		return "", fmt.Errorf("encode version query: %w", err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(query.Data))
+	// DoH carries the DNS message without the library's TCP length prefix.
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(query.Data[dns.MsgPrefixSize:]))
 	if err != nil {
 		return "", err
 	}
@@ -172,7 +174,10 @@ func queryLatestVersion(ctx context.Context, client *http.Client, endpoint, id s
 	if err != nil || len(data) > 65535 {
 		return "", fmt.Errorf("could not read a bounded DNS response")
 	}
-	reply := &dns.Msg{Data: data}
+	packet := make([]byte, dns.MsgPrefixSize+len(data))
+	binary.BigEndian.PutUint16(packet, uint16(len(data)))
+	copy(packet[dns.MsgPrefixSize:], data)
+	reply := &dns.Msg{Data: packet}
 	if err := reply.Unpack(); err != nil {
 		return "", fmt.Errorf("could not decode the version reply")
 	}

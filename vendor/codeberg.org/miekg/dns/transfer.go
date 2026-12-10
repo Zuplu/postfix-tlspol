@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -173,7 +172,11 @@ func (c *Client) transferInAXFR(ctx context.Context, m *Msg, ch chan<- *Envelope
 			}
 		}
 
-		ch <- &Envelope{Answer: r.Answer}
+		select {
+		case ch <- &Envelope{Answer: r.Answer}:
+		case <-ctx.Done():
+			return
+		}
 
 		// On the first message, skip index 0 (the opening SOA) — it is not the
 		// terminal SOA. On subsequent messages start from 0 so nothing is missed.
@@ -277,7 +280,11 @@ func (c *Client) transferInIXFR(ctx context.Context, m *Msg, ch chan<- *Envelope
 			}
 		}
 
-		ch <- &Envelope{Answer: r.Answer}
+		select {
+		case ch <- &Envelope{Answer: r.Answer}:
+		case <-ctx.Done():
+			return
+		}
 
 		// On the first message, skip index 0 (the opening SOA) — it is not the
 		// terminal SOA. On subsequent messages start from 0 so nothing is missed.
@@ -369,7 +376,6 @@ func (c *Client) TransferOut(w ResponseWriter, r *Msg, env <-chan *Envelope, opt
 	m.Security = r.Security
 	m.Question = r.Question
 
-	var l []byte // keep our own buffer here, and side step io.Copy to save allocating new ones.
 	for e := range env {
 		m.Reset()
 		m.Answer = e.Answer
@@ -389,10 +395,8 @@ func (c *Client) TransferOut(w ResponseWriter, r *Msg, env <-chan *Envelope, opt
 			rc.SetWriteDeadline()
 		}
 
-		// This mimics the code of io.Copy, see [Msg.WriteTo], but save allocating there _again_.
-		l = binary.BigEndian.AppendUint16(l[:0], uint16(len(m.Data)))
-		l = append(l, m.Data...)
-		_, err := w.Write(l)
+		// This mimics the code of io.Copy, see [Msg.WriteTo].
+		_, err := w.Write(m.Data)
 		if err != nil {
 			w.Close()
 			return err

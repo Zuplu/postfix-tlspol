@@ -128,7 +128,7 @@ type Server struct {
 	NotifyShutdownFunc func(context.Context)
 
 	// MsgPool is the default [Pooler] used for allocations. When creating a non-default pool it must be at
-	// least as large as the configured UDPSize.
+	// least as large as the configured UDPSize plus [MsgPrefixSize].
 	MsgPool pool.Pooler
 
 	ctx      context.Context // server wide context to signal shutdown to running handlers
@@ -172,7 +172,7 @@ func (srv *Server) init() {
 		srv.IdleTimeout = 3 * time.Second
 	}
 	if srv.MsgPool == nil {
-		srv.MsgPool = pool.New(srv.UDPSize)
+		srv.MsgPool = pool.New(MsgPrefixSize + srv.UDPSize)
 	}
 
 	srv.ctx, srv.cancel = context.WithCancel(context.Background())
@@ -196,8 +196,8 @@ func (srv *Server) ListenAndServe() (err error) {
 	}()
 
 	buf := srv.MsgPool.Get()
-	if len(buf) < srv.UDPSize {
-		err = &Error{err: fmt.Sprintf("MsgPool size (%d) should be larger or equal to UDPSize (%d)", len(buf), srv.UDPSize)}
+	if len(buf) < MsgPrefixSize+srv.UDPSize {
+		err = &Error{err: fmt.Sprintf("MsgPool size (%d) should be larger or equal to UDPSize + %d (%d)", len(buf), MsgPrefixSize, MsgPrefixSize+srv.UDPSize)}
 		return err
 	}
 	srv.MsgPool.Put(buf)

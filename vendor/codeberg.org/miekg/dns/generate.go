@@ -119,7 +119,7 @@ func (r *generateReader) parseError(msg string, end int) *ParseError {
 
 	l := *r.lex
 	l.Token = r.s[r.si-1 : end]
-	l.Column += r.si // l.column starts one zBLANK before r.s
+	l.Column += uint32(r.si) // l.column starts one zBLANK before r.s
 
 	return &ParseError{file: r.file, err: msg, lex: l}
 }

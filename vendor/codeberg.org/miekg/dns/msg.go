@@ -172,15 +172,15 @@ func (m *Msg) Reset() {
 	m.Answer, m.Ns, m.Extra, m.Pseudo = m.Answer[:0], m.Ns[:0], m.Extra[:0], m.Pseudo[:0]
 }
 
-// Packs packs the message m into m.Data.
+// Packs packs the message m into m.Data, with the length of the message in front of it, see [Msg.Data].
 func (m *Msg) Pack() error {
-	if l := m.Len(); cap(m.Data) < l {
+	if l := m.Len() + MsgPrefixSize; cap(m.Data) < l {
 		m.Data = make([]byte, l)
 	} else {
 		m.Data = m.Data[:l]
 	}
 
-	off, err := pack.Uint16(m.ID, m.Data, 0)
+	off, err := pack.Uint16(m.ID, m.Data[MsgPrefixSize:], 0)
 	if err != nil {
 		return pack.Errorf(": %s", "MsgHeader ID")
 	}
@@ -211,7 +211,7 @@ func (m *Msg) Pack() error {
 		bits |= _CD
 	}
 
-	off, err = pack.Uint16(bits, m.Data, off)
+	off, err = pack.Uint16(bits, m.Data[MsgPrefixSize:], off)
 	if err != nil {
 		return pack.Errorf(": %s", "MsgHeader bits")
 	}
@@ -222,7 +222,7 @@ func (m *Msg) Pack() error {
 		uint64(len(m.Ns))<<16 |
 		uint64(len(m.Extra)+isPseudo)
 
-	off, err = pack.Uint64(counts, m.Data, off)
+	off, err = pack.Uint64(counts, m.Data[MsgPrefixSize:], off)
 	if err != nil {
 		return pack.Errorf(": %s", "MsgHeader")
 	}
@@ -233,34 +233,41 @@ func (m *Msg) Pack() error {
 	}
 
 	for i := range m.Question {
-		if off, err = packQuestion(m.Question[i], m.Data, off, compression); err != nil {
+		if off, err = packQuestion(m.Question[i], m.Data[MsgPrefixSize:], off, compression); err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
 	}
 
 	for i := range m.Answer {
-		if _, off, err = packRR(m.Answer[i], m.Data, off, compression); err != nil {
+		if _, off, err = packRR(m.Answer[i], m.Data[MsgPrefixSize:], off, compression); err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
 	}
 	for i := range m.Ns {
-		if _, off, err = packRR(m.Ns[i], m.Data, off, compression); err != nil {
+		if _, off, err = packRR(m.Ns[i], m.Data[MsgPrefixSize:], off, compression); err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
 	}
 	for i := range m.Extra {
-		if _, off, err = packRR(m.Extra[i], m.Data, off, compression); err != nil {
+		if _, off, err = packRR(m.Extra[i], m.Data[MsgPrefixSize:], off, compression); err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
 	}
 
-	var opt *OPT
+	// The OPT RR, and its options, are kept on the stack: opt must not be used as an RR and the options not be
+	// put in it, as that makes them escape to the heap.
+	var (
+		opt     *OPT
+		optrr   = OPT{Hdr: Header{Name: "."}}
+		buf     [2]EDNS0
+		options = buf[:0]
+	)
 	if isFlags(m) {
-		opt = &OPT{Hdr: Header{Name: "."}, Options: make([]EDNS0, 0, 2)}
+		opt = &optrr
 	}
 	if m.Rcode > 0xF {
 		opt.setRcode(m.Rcode) // we leave m.Rcode as packing/unpacking will set the correct bits there.
@@ -288,10 +295,8 @@ func (m *Msg) Pack() error {
 	for i := range m.Pseudo {
 		switch x := m.Pseudo[i].(type) {
 		case EDNS0:
-			if opt == nil {
-				opt = &OPT{Hdr: Header{Name: "."}, Options: make([]EDNS0, 0, 2)}
-			}
-			opt.Options = append(opt.Options, x)
+			opt = &optrr
+			options = append(options, x)
 		default:
 			tsigOrsig0 = true
 		}
@@ -300,21 +305,31 @@ func (m *Msg) Pack() error {
 	// Pack it here so we don't add it the m.Extra, as the options (only) should be available in pseudo.
 	// Also OPT may be anywhere in m.Extra, here it will be first.
 	if opt != nil {
-		if _, off, err = packRR(opt, m.Data, off, nil); err != nil {
+		// What packRR does, without making an RR of opt.
+		var headerEnd int
+		if headerEnd, err = opt.Hdr.packHeader(m.Data[MsgPrefixSize:], off, TypeOPT, nil); err == nil {
+			off, err = packOPT(options, m.Data[MsgPrefixSize:], headerEnd)
+		}
+		if err == nil && off-headerEnd > MaxMsgSize {
+			err = pack.Errorf("inconsistent rdata length")
+		}
+		if err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
+		binary.BigEndian.PutUint16(m.Data[MsgPrefixSize+headerEnd-2:], uint16(off-headerEnd)) // RDLENGTH
 	}
 
 	// records that really need to be last, TSIG or SGI0. "Checked" above, we just assume it is the last.
 	if tsigOrsig0 {
-		if _, off, err = packRR(m.Pseudo[len(m.Pseudo)-1], m.Data, off, compression); err != nil {
+		if _, off, err = packRR(m.Pseudo[len(m.Pseudo)-1], m.Data[MsgPrefixSize:], off, compression); err != nil {
 			compressionPool.Put(compression)
 			return err
 		}
 	}
 	compressionPool.Put(compression)
-	m.Data = m.Data[:off]
+	m.Data = m.Data[:MsgPrefixSize+off]
+	binary.BigEndian.PutUint16(m.Data, uint16(off))
 	return nil
 }
 
@@ -361,8 +376,9 @@ func unpackRRs(cnt uint16, msg *dnsnet.String, msgBuf []byte) ([]RR, error) {
 	if cnt == 0 {
 		return nil, nil
 	}
-	// See unpackQuestions for why we don't pre-allocate here.
-	dst := make([]RR, 0, min(3, cnt))
+	// See unpackQuestions for why we don't pre-allocate on cnt alone. An RR is at least 11 octets: the root
+	// name, type, class, TTL and rdlength, so what is left of the message bounds how many there can be.
+	dst := make([]RR, 0, min(int(cnt), len(msg.String)/11))
 	for i := 0; i < int(cnt); i++ {
 		r, err := unpackRR(msg, msgBuf)
 		if err != nil {
@@ -374,12 +390,13 @@ func unpackRRs(cnt uint16, msg *dnsnet.String, msgBuf []byte) ([]RR, error) {
 	return dst, nil
 }
 
-// Unpack unpacks a binary message that sits in m.Data to a Msg structure.
+// Unpack unpacks a binary message that sits in m.Data to a Msg structure. The message starts after the length,
+// at m.Data[MsgPrefixSize:], see [Msg.Data]. The length itself is not looked at.
 func (m *Msg) Unpack() (err error) {
-	if len(m.Data) < MsgHeaderSize {
+	if len(m.Data) < MsgPrefixSize+MsgHeaderSize {
 		return fmt.Errorf("dns: message size can not be smaller than %d", MsgHeaderSize)
 	}
-	s := dnsnet.New(m.Data)
+	s := dnsnet.New(m.Data[MsgPrefixSize:])
 	var (
 		counts uint64 // read all counters into 64 bits and slice the 16 bits values out of it
 		bits   uint16
@@ -409,28 +426,28 @@ func (m *Msg) Unpack() (err error) {
 		goto Rest
 	}
 
-	if m.Question, err = m.unpackQuestions(uint16((counts>>48)&0xFFFF), &s, m.Data); err != nil {
+	if m.Question, err = m.unpackQuestions(uint16((counts>>48)&0xFFFF), &s, m.Data[MsgPrefixSize:]); err != nil {
 		return err
 	}
 	if m.Options > 0 && m.Options <= MsgOptionUnpackQuestion {
-		m.offset = uint16(len(m.Data) - len(s.String))
+		m.offset = uint16(len(m.Data[MsgPrefixSize:]) - len(s.String))
 		return nil
 	}
 
 Rest:
 	m.offset = 0 // reset offset here, as it has done its purpose
-	if m.Answer, err = unpackRRs(uint16((counts>>32)&0xFFFF), &s, m.Data); err != nil {
+	if m.Answer, err = unpackRRs(uint16((counts>>32)&0xFFFF), &s, m.Data[MsgPrefixSize:]); err != nil {
 		return err
 	}
 	if m.Options > 0 && m.Options <= MsgOptionUnpackAnswer {
 		return nil
 	}
 
-	if m.Ns, err = unpackRRs(uint16((counts>>16)&0xFFFF), &s, m.Data); err != nil {
+	if m.Ns, err = unpackRRs(uint16((counts>>16)&0xFFFF), &s, m.Data[MsgPrefixSize:]); err != nil {
 		return err
 	}
 
-	if m.Extra, err = unpackRRs(uint16(counts&0xFFFF), &s, m.Data); err != nil {
+	if m.Extra, err = unpackRRs(uint16(counts&0xFFFF), &s, m.Data[MsgPrefixSize:]); err != nil {
 		return err
 	}
 
@@ -545,7 +562,7 @@ func (m *Msg) String() string {
 	sb.WriteString(", ")
 
 	sb.WriteString("DATA SIZE: ")
-	sb.WriteString(strconv.Itoa(len(m.Data)))
+	sb.WriteString(strconv.Itoa(max(len(m.Data)-MsgPrefixSize, 0)))
 	sb.WriteByte('\n')
 
 	if m.Options > 0 && m.Options <= MsgOptionUnpackHeader {
@@ -718,8 +735,8 @@ func (m *Msg) Read(p []byte) (n int, err error) {
 	return n, nil
 }
 
-// WriteTo writes the message to w. w must be a [ResponseWriter], when w is _not_ a *net.UDPConn, the write is
-// prefixed with an uint16 with the length of the buffer, otherwise the m.Data is written as-is. If w is a
+// WriteTo writes the message to w. w must be a [ResponseWriter], when w is _not_ a *net.UDPConn m.Data is
+// written as-is, i.e. with the length in front, otherwise only the message, m.Data[MsgPrefixSize:]. If w is a
 // [ResponseController] a write timeout is applied.
 //
 // If the message has not be hijacked, and m was create by the server, the Data buffer is returned
@@ -736,20 +753,20 @@ func (m *Msg) WriteTo(w io.Writer) (int64, error) {
 	if sock, ok := r.Conn().(*net.UDPConn); ok {
 		sess := r.Session()
 		if sess != nil {
-			if sess.writer != nil && sess.writer.write(sess, m.Data) {
-				n := len(m.Data)
+			if sess.writer != nil && sess.writer.write(sess, m.Data[MsgPrefixSize:]) {
+				n := len(m.Data) - MsgPrefixSize
 				msgPut(m)
 				return int64(n), nil
 			}
 			oob := udpoob.Source(sess.OOB)
 			ap := sess.Addr.AddrPort()
 			ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
-			n, _, err := sock.WriteMsgUDPAddrPort(m.Data, oob, ap)
+			n, _, err := sock.WriteMsgUDPAddrPort(m.Data[MsgPrefixSize:], oob, ap)
 			msgPut(m)
 			return int64(n), err
 		}
 
-		n, err := r.Conn().Write(m.Data)
+		n, err := r.Conn().Write(m.Data[MsgPrefixSize:])
 		msgPut(m)
 		return int64(n), err
 	}
@@ -758,16 +775,16 @@ func (m *Msg) WriteTo(w io.Writer) (int64, error) {
 		rc.SetWriteDeadline()
 	}
 
-	l := [2]byte{}
-	binary.BigEndian.PutUint16(l[:], uint16(len(m.Data)))
-	n, err := r.Write(append(l[:], m.Data...))
+	n, err := r.Write(m.Data)
 	msgPut(m)
-	if err != nil {
-		// hit deadline or other troubles, close this conn.
+	if err != nil { // hit deadline or other troubles, close this conn.
 		r.Close()
 	}
 	return int64(n), err
 }
+
+// setLen puts the length of the message in front of it in m.Data, for when m.Data was changed after Pack.
+func (m *Msg) setLen() { binary.BigEndian.PutUint16(m.Data, uint16(len(m.Data)-MsgPrefixSize)) }
 
 // msgPut puts the message's buffer back in the pool, if desired.
 func msgPut(m *Msg) {
@@ -782,34 +799,35 @@ func msgPut(m *Msg) {
 }
 
 // ReadFrom reads from r. When r is a *net.TCPConn, first 2 bytes of length are read, then m.Data is *resized*
-// to this length and the data is read. Otherwise the data is read into m.Data. It is expected any deadlines
+// to fit this length and the data is read. Otherwise the data is read into m.Data[MsgPrefixSize:] and the
+// length is put in front. It is expected any deadlines
 // are set if there is an underlying socket. No read timeouts are applied.
 func (m *Msg) ReadFrom(r io.Reader) (int64, error) {
-	if len(m.Data) == 0 {
+	if len(m.Data) < MsgPrefixSize {
 		if err := m.Pack(); err != nil {
 			return 0, err
 		}
 	}
 
 	if sock, ok := r.(*net.UDPConn); ok {
-		n, err := sock.Read(m.Data)
-		m.Data = m.Data[:n]
+		n, err := sock.Read(m.Data[MsgPrefixSize:])
+		m.Data = m.Data[:MsgPrefixSize+n]
+		binary.BigEndian.PutUint16(m.Data, uint16(n))
 		return int64(n), err
 	}
 
-	var l [2]byte
-	if n, err := io.ReadFull(r, l[:]); err != nil {
+	if n, err := io.ReadFull(r, m.Data[:MsgPrefixSize]); err != nil {
 		return int64(n), err
 	}
-	ln := int(binary.BigEndian.Uint16(l[:]))
+	ln := int(binary.BigEndian.Uint16(m.Data))
 
-	if len(m.Data) < ln {
-		m.Data = append(m.Data, make([]byte, ln-len(m.Data))...)
+	if l := MsgPrefixSize + ln; len(m.Data) < l {
+		m.Data = append(m.Data, make([]byte, l-len(m.Data))...)
 	} else {
-		m.Data = m.Data[:ln]
+		m.Data = m.Data[:l]
 	}
-	n, err := io.ReadFull(r, m.Data)
-	m.Data = m.Data[:n]
+	n, err := io.ReadFull(r, m.Data[MsgPrefixSize:])
+	m.Data = m.Data[:MsgPrefixSize+n]
 	if err == nil && n != ln {
 		return int64(n), fmt.Errorf("dns: message size %d does not match prefix %d", ln, n)
 	}
