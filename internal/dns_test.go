@@ -8,6 +8,7 @@ package tlspol
 import (
 	"context"
 	"net"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,7 +33,25 @@ func BenchmarkNewDNSQuery(b *testing.B) {
 	}
 }
 
-func TestPolicyDNSQueriesUseHardenedEDNS0Size(t *testing.T) {
+func TestDNSUDPPayloadSize(t *testing.T) {
+	for _, tt := range []struct {
+		address string
+		want    uint16
+	}{
+		{"127.0.0.1", 4096},
+		{"127.0.0.53", 4096},
+		{"::1", 4096},
+		{"::ffff:127.0.0.1", 4096},
+		{"192.0.2.53", 1232},
+		{"2001:db8::53", 1232},
+	} {
+		if got := dnsUDPPayloadSize(netip.MustParseAddr(tt.address)); got != tt.want {
+			t.Errorf("DNS UDP size for %s = %d, want %d", tt.address, got, tt.want)
+		}
+	}
+}
+
+func TestPolicyDNSQueriesUseLoopbackEDNS0Size(t *testing.T) {
 	observed := make(chan observedDNSQuery, 8)
 	handler := dns.HandlerFunc(func(_ context.Context, w dns.ResponseWriter, r *dns.Msg) {
 		if err := r.Unpack(); err != nil {
@@ -66,10 +85,18 @@ func TestPolicyDNSQueriesUseHardenedEDNS0Size(t *testing.T) {
 			msg.Rcode = dns.RcodeNameError
 		case dns.TypeTXT:
 			msg.Answer = append(msg.Answer, dnsTXT(q.Name, 300, "v=STSv1; id=edns1;"))
+			// Make the DNS reply larger than 1232 bytes while keeping it within 4096.
+			padding := make([]string, 8)
+			for i := range padding {
+				padding[i] = strings.Repeat("x", 200)
+			}
+			msg.Extra = append(msg.Extra, dnsTXT("padding.edns.test.", 300, padding...))
 		default:
 			msg.Rcode = dns.RcodeNameError
 		}
-		_ = writeDNSMsg(w, msg)
+		if err := writeDNSMsg(w, msg); err != nil {
+			t.Errorf("write UDP reply: %v", err)
+		}
 	})
 
 	server := &dns.Server{Addr: "127.0.0.1:0", Net: "udp", Handler: handler}
@@ -96,8 +123,8 @@ func TestPolicyDNSQueriesUseHardenedEDNS0Size(t *testing.T) {
 
 	seen := map[uint16]int{}
 	for query := range observed {
-		if query.udpSize != DNS_UDP_PAYLOAD_SIZE {
-			t.Fatalf("expected EDNS0 UDP size %d for %s, got %d", DNS_UDP_PAYLOAD_SIZE, dns.TypeToString[query.qtype], query.udpSize)
+		if query.udpSize != 4096 {
+			t.Fatalf("expected EDNS0 UDP size 4096 for %s, got %d", dns.TypeToString[query.qtype], query.udpSize)
 		}
 		if query.qtype == dns.TypeTXT {
 			if query.do {
@@ -118,21 +145,23 @@ func TestPolicyDNSQueriesUseHardenedEDNS0Size(t *testing.T) {
 func TestPolicyDNSQueriesRetryTruncatedUDPOverTCP(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
+		resolverHost  string
 		qtype         uint16
 		authenticated bool
 		wantPolicy    string
 	}{
 		{name: "MTA-STS", qtype: dns.TypeTXT},
+		{name: "MTA-STS with localhost alias", resolverHost: "localhost", qtype: dns.TypeTXT},
 		{name: "authenticated DANE", qtype: dns.TypeTLSA, authenticated: true, wantPolicy: "dane-only"},
 		{name: "unauthenticated DANE", qtype: dns.TypeTLSA},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t, tt.qtype, tt.authenticated, tt.wantPolicy)
+			testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t, tt.resolverHost, tt.qtype, tt.authenticated, tt.wantPolicy)
 		})
 	}
 }
 
-func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, qtype uint16, authenticated bool, wantPolicy string) {
+func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, resolverHost string, qtype uint16, authenticated bool, wantPolicy string) {
 	t.Helper()
 	var udpQueries atomic.Int32
 	var tcpQueries atomic.Int32
@@ -153,8 +182,8 @@ func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, qtype uint16, au
 		if q := dnsQuestion(r); q.Name != wantName || q.Qtype != qtype {
 			t.Errorf("expected %s question for %s, got %+v", dns.TypeToString[qtype], wantName, q)
 		}
-		if opt := dnsEDNS0(r); opt == nil || opt.UDPSize() != DNS_UDP_PAYLOAD_SIZE {
-			t.Errorf("expected query EDNS0 size %d, got %#v", DNS_UDP_PAYLOAD_SIZE, opt)
+		if opt := dnsEDNS0(r); opt == nil || opt.UDPSize() != 4096 {
+			t.Errorf("expected query EDNS0 size 4096, got %#v", opt)
 		}
 		if r.Security != (qtype == dns.TypeTLSA) || !r.RecursionDesired || r.CheckingDisabled {
 			t.Errorf("unexpected query flags: DO=%v RD=%v CD=%v", r.Security, r.RecursionDesired, r.CheckingDisabled)
@@ -191,7 +220,18 @@ func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, qtype uint16, au
 		}
 	})
 
-	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	listenAddress := "127.0.0.1:0"
+	if resolverHost != "" {
+		// Use the address family the UDP dialer chooses for the test alias.
+		conn, err := client.Dialer.DialContext(t.Context(), "udp", net.JoinHostPort(resolverHost, "1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+		_ = conn.Close()
+		listenAddress = netip.AddrPortFrom(peer.Addr(), 0).String()
+	}
+	packetConn, err := net.ListenPacket("udp", listenAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,10 +246,15 @@ func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, qtype uint16, au
 	startTestDNSServer(t, udpServer)
 	startTestDNSServer(t, tcpServer)
 
+	resolverAddress := packetConn.LocalAddr().String()
+	if resolverHost != "" {
+		_, port, _ := net.SplitHostPort(resolverAddress)
+		resolverAddress = net.JoinHostPort(resolverHost, port)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if qtype == dns.TypeTLSA {
-		result := checkTlsa(ctx, "truncated.test", packetConn.LocalAddr().String())
+		result := checkTlsa(ctx, "truncated.test", resolverAddress)
 		var wantTTL uint32
 		if authenticated {
 			wantTTL = 120
@@ -218,7 +263,7 @@ func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, qtype uint16, au
 			t.Fatalf("expected policy %q with TTL %d after TCP retry, got %+v", wantPolicy, wantTTL, result)
 		}
 	} else {
-		ok, err := checkMtaStsRecord(ctx, "truncated.test", packetConn.LocalAddr().String())
+		ok, err := checkMtaStsRecord(ctx, "truncated.test", resolverAddress)
 		if err != nil || !ok {
 			t.Fatalf("expected split MTA-STS TXT record after TCP retry, got ok=%v err=%v", ok, err)
 		}
