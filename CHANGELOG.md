@@ -1,3 +1,23 @@
+## What's Changed in v1.16.1 (2026-12-11)
+
+* docs: clarify Docker updates and configuration by @DragonWork
+* build(docker): verify OpenSSL release signatures by @DragonWork
+* refactor: use native UUIDv7 generation by @DragonWork
+* build(deps): bump codeberg.org/miekg/dns from 0.6.119 to 0.6.132 (#234) by @dependabot[bot] in [#234](https://github.com/Zuplu/postfix-tlspol/pull/234)
+* build(deps): bump codeberg.org/miekg/dns from 0.6.132 to 0.6.133 (#236) by @dependabot[bot] in [#236](https://github.com/Zuplu/postfix-tlspol/pull/236)
+* build(deps): bump the golang-x group across 1 directory with 2 updates (#237) by @dependabot[bot] in [#237](https://github.com/Zuplu/postfix-tlspol/pull/237)
+* build(deps): bump codeberg.org/miekg/dns to v0.6.140 (#240) by @dependabot[bot] in [#240](https://github.com/Zuplu/postfix-tlspol/pull/240)
+* build(docker): update OpenSSL to 3.5.10 (#244) by @github-actions[bot] in [#244](https://github.com/Zuplu/postfix-tlspol/pull/244)
+* build(deps): bump golang.org/x/crypto from 0.59.0 to 0.60.0 in the golang-x group (#246) by @dependabot[bot] in [#246](https://github.com/Zuplu/postfix-tlspol/pull/246)
+* build(deps): bump codeberg.org/miekg/dns from 0.6.140 to 0.6.153 (#247) by @dependabot[bot] in [#247](https://github.com/Zuplu/postfix-tlspol/pull/247)
+* build(docker): update Unbound to 1.26.3 (#249) by @github-actions[bot] in [#249](https://github.com/Zuplu/postfix-tlspol/pull/249)
+* build(deps): bump the golang-x group with 2 updates (#250) by @dependabot[bot] in [#250](https://github.com/Zuplu/postfix-tlspol/pull/250)
+* build(docker): update Go to 1.27.5 (#248) by @github-actions[bot] in [#248](https://github.com/Zuplu/postfix-tlspol/pull/248)
+* build(deps): update Go to 1.27.5 and refresh modules by @DragonWork
+* fix(dns): allow 4096-byte UDP replies on loopback (closes #251) by @DragonWork
+
+**Full Changelog**: https://github.com/Zuplu/postfix-tlspol/compare/v1.16.0...v1.16.1
+
 ## What's Changed in v1.16.0 (2026-11-11)
 
 * test(dns): cover shared client regressions by @DragonWork
