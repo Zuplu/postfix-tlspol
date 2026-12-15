@@ -1,3 +1,11 @@
+## What's Changed in v1.16.2 (2026-12-15)
+
+* fix(dane): validate full TLSA data by selector by @DragonWork
+* chore(deps): update DragonWork/install-action to v1.2.4 by @DragonWork
+* build(deps): update codeberg.org/miekg/dns to v0.6.158 by @DragonWork
+
+**Full Changelog**: https://github.com/Zuplu/postfix-tlspol/compare/v1.16.1...v1.16.2
+
 ## What's Changed in v1.16.1 (2026-12-11)
 
 * docs: clarify Docker updates and configuration by @DragonWork
