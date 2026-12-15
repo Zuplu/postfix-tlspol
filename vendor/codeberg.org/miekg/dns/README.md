@@ -239,6 +239,7 @@ _all of them_ and _then some_
 - 8777 - DNS Reverse IP Automatic Multicast Tunneling (AMT) Discovery
 - 8906 - A Common Operational Problem in DNS Servers: Failure to Communicate
 - 8914 - Extended DNS Errors
+- 8945 - Secret Key Transaction Authentication for DNS (TSIG)
 - 8976 - Message Digest for DNS Zones (ZONEMD RR)
 - 9267 - Common Implementation Anti-Patterns
 - 9250 - DOQ (not implemented, waiting until Go supports QUIC)

@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"codeberg.org/miekg/dns/deleg"
+	"codeberg.org/miekg/dns/deleg/delegutil"
 	"codeberg.org/miekg/dns/internal/dnslex"
 	"codeberg.org/miekg/dns/internal/dnsstring"
 	"codeberg.org/miekg/dns/rdata"
 	"codeberg.org/miekg/dns/svcb"
+	"codeberg.org/miekg/dns/svcb/svcbutil"
 )
 
 func parseHINFO(rd *rdata.HINFO, c *dnslex.Lexer, _ string) error {
@@ -938,7 +940,7 @@ func parseSVCB(rd *rdata.SVCB, c *dnslex.Lexer, o string) error {
 			if err != nil {
 				return &ParseError{wrappedErr: err, err: "bad SVCB Pairs", lex: l}
 			}
-			pairFn := svcb.KeyToPair(svcb.StringToKey(key))
+			pairFn := svcbutil.KeyToPair(svcbutil.StringToKey(key))
 			if pairFn == nil {
 				return &ParseError{file: l.Token, err: "bad SVCB Key", lex: l}
 			}
@@ -985,7 +987,7 @@ func parseDELEG(rd *rdata.DELEG, c *dnslex.Lexer, o string) error {
 				return &ParseError{wrappedErr: err, err: "bad DELEG Infos", lex: l}
 			}
 
-			infoFn := deleg.KeyToInfo(deleg.StringToKey(key))
+			infoFn := delegutil.KeyToInfo(delegutil.StringToKey(key))
 			if infoFn == nil {
 				return &ParseError{file: l.Token, err: "bad DELEG Key", lex: l}
 			}

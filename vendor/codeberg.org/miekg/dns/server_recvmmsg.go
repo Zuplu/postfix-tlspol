@@ -53,6 +53,12 @@ func (srv *Server) listenUDP(pc net.PacketConn) {
 
 		n, err := xpc.ReadBatch(msgs, 0)
 		if err != nil {
+			if srv.closed(err) {
+				wg.Wait()
+				close(writer.exited)
+				close(srv.exited)
+				return
+			}
 			continue
 		}
 

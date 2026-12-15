@@ -36,6 +36,11 @@ func (srv *Server) listenUDP(pc net.PacketConn) {
 			// here we can call MsgInvalidFunc, as we have one message, in case of ReadBatch we can't
 			// really, so also don't do that here.
 			srv.MsgPool.Put(r.Data)
+			if srv.closed(err) {
+				wg.Wait()
+				close(srv.exited)
+				return
+			}
 			continue
 		}
 		w := &response{conn: pc.(*net.UDPConn), sess: &Session{Addr: src.(*net.UDPAddr)}}

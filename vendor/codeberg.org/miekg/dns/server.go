@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"codeberg.org/miekg/dns/pkg/pool"
@@ -135,6 +137,7 @@ type Server struct {
 	cancel   context.CancelFunc
 	exited   chan struct{}
 	shutdown chan bool
+	serving  atomic.Bool
 
 	// Whether to set the SO_REUSEPORT socket option, allowing multiple listeners to be bound to a single address.
 	// It is only supported on certain GOOSes and when using ListenAndServe.
@@ -188,6 +191,8 @@ func (srv *Server) ListenAndServe() (err error) {
 		addr = ":domain"
 	}
 	srv.init()
+	srv.serving.Store(true)
+	defer srv.serving.Store(false)
 
 	defer func() {
 		if err != nil {
@@ -247,9 +252,13 @@ func (srv *Server) ListenAndServe() (err error) {
 	return err
 }
 
-// Shutdown shuts down a server. After a call to Shutdown, ListenAndServe will return.
+// Shutdown shuts down a server. After a call to Shutdown, ListenAndServe will return. It is a noop if
+// ListenAndServe is not running.
 // A context.Context may be passed to limit how long to wait for connections to terminate. Not used at the moment.
 func (srv *Server) Shutdown(ctx context.Context) {
+	if !srv.serving.CompareAndSwap(true, false) {
+		return
+	}
 	srv.cancel()
 	if srv.Listener != nil {
 		srv.Listener.Close()
@@ -266,6 +275,11 @@ func (srv *Server) Shutdown(ctx context.Context) {
 	<-srv.exited
 }
 
+// closed reports whether err is a socket closed by something other than Shutdown.
+func (srv *Server) closed(err error) bool {
+	return errors.Is(err, net.ErrClosed) && srv.ctx.Err() == nil
+}
+
 // listenTCP starts a TCP listener for the server.
 func (srv *Server) listenTCP(ln net.Listener) {
 	if f := srv.NotifyStartedFunc; f != nil {
@@ -278,6 +292,11 @@ func (srv *Server) listenTCP(ln net.Listener) {
 		default:
 			conn, err := ln.Accept()
 			if err != nil {
+				if srv.closed(err) {
+					wg.Wait()
+					close(srv.exited)
+					return
+				}
 				continue
 			}
 			go srv.serveTCP(&wg, conn)

@@ -14,7 +14,7 @@ func Unpack(s *dnsnet.String) ([]Pair, error) {
 		if !s.ReadUint16(&key) || !s.ReadUint16LengthPrefixed(&data.String) {
 			return nil, unpack.ErrOverflow
 		}
-		pairFn := KeyToPair(key)
+		pairFn := keyToPair(key)
 		if pairFn == nil {
 			return nil, unpack.Errorf("bad SVCB key")
 		}
@@ -35,7 +35,7 @@ func Unpack(s *dnsnet.String) ([]Pair, error) {
 func Pack(pairs []Pair, msg []byte, off int) (off1 int, err error) {
 	prev := KeyMandatory // 0
 	for _, pair := range pairs {
-		key := PairToKey(pair)
+		key := pairToKey(pair)
 		if key < prev {
 			return len(msg), pack.Errorf("SVCB pairs must be in ascending order")
 		}
