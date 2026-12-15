@@ -7,6 +7,10 @@ package tlspol
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"strings"
@@ -244,6 +248,43 @@ func TestGetMxRecordsDeduplicatesAndLimitsAddressLookups(t *testing.T) {
 	defer seenMu.Unlock()
 	if seenQueries["mx0.many.test."] != 1 {
 		t.Fatalf("expected duplicate mx0 host to be queried once, got %d", seenQueries["mx0.many.test."])
+	}
+}
+
+func TestIsTlsaUsableFull(t *testing.T) {
+	// RFC 7671 section 9, TLSA 3 1 0.
+	const spki = "3059301306072A8648CE3D020106082A8648CE3D0301070342000471CB1F504F" +
+		"9E4B33971376C005445DACD33CD79A2881C3DED1981F18E7AAA76609DD0E4EF2" +
+		"8265C82703030AD60C5DBA6FB8A9397AC0FCF06D424C885D484887"
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := hex.EncodeToString(der)
+
+	for _, tc := range []struct {
+		name   string
+		record *dns.TLSA
+		want   bool
+	}{
+		{"DANE-EE SPKI", dnsTLSA("", 0, 3, 1, 0, spki), true},
+		{"DANE-TA SPKI", dnsTLSA("", 0, 2, 1, 0, spki), true},
+		{"certificate", dnsTLSA("", 0, 3, 0, 0, cert), true},
+		{"SPKI as certificate", dnsTLSA("", 0, 3, 0, 0, spki), false},
+		{"certificate as SPKI", dnsTLSA("", 0, 3, 1, 0, cert), false},
+		{"truncated SPKI", dnsTLSA("", 0, 3, 1, 0, spki[:len(spki)-2]), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTlsaUsable(tc.record); got != tc.want {
+				t.Fatalf("isTlsaUsable = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

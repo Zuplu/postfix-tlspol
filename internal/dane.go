@@ -396,15 +396,17 @@ func isTlsaUsable(r *dns.TLSA) bool {
 		if !valid.IsSHA512(r.Certificate) {
 			return false
 		}
-	case 0: // Full certificate
-		cert, err := hex.DecodeString(r.Certificate)
+	case 0: // Full certificate or SubjectPublicKeyInfo
+		der, err := hex.DecodeString(r.Certificate)
 		if err != nil {
 			return false
 		}
-		_, err = x509.ParseCertificate(cert)
-		if err != nil {
-			return false
+		if r.Selector == 1 {
+			_, err = x509.ParsePKIXPublicKey(der)
+		} else {
+			_, err = x509.ParseCertificate(der)
 		}
+		return err == nil
 	default:
 		return false
 	}
