@@ -1,7 +1,8 @@
-# codeberg.org/miekg/dns v0.6.154
+# codeberg.org/miekg/dns v0.6.157
 ## explicit; go 1.27.0
 codeberg.org/miekg/dns
 codeberg.org/miekg/dns/deleg
+codeberg.org/miekg/dns/deleg/delegutil
 codeberg.org/miekg/dns/dnsconf
 codeberg.org/miekg/dns/dnsjson
 codeberg.org/miekg/dns/dnsutil
@@ -17,6 +18,7 @@ codeberg.org/miekg/dns/pkg/dnsnet
 codeberg.org/miekg/dns/pkg/pool
 codeberg.org/miekg/dns/rdata
 codeberg.org/miekg/dns/svcb
+codeberg.org/miekg/dns/svcb/svcbutil
 # go.yaml.in/yaml/v4 v4.0.0
 ## explicit; go 1.18
 go.yaml.in/yaml/v4

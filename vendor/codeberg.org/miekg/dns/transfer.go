@@ -123,11 +123,17 @@ func (c *Client) transferInAXFR(ctx context.Context, m *Msg, ch chan<- *Envelope
 			if errors.Is(err, io.EOF) {
 				return
 			}
-			ch <- &Envelope{Error: err}
+			select {
+			case ch <- &Envelope{Error: err}:
+			case <-ctx.Done():
+			}
 			return
 		}
 		if err := ctx.Err(); err != nil {
-			ch <- &Envelope{Error: err}
+			select {
+			case ch <- &Envelope{Error: err}:
+			case <-ctx.Done():
+			}
 			return
 		}
 
@@ -225,11 +231,17 @@ func (c *Client) transferInIXFR(ctx context.Context, m *Msg, ch chan<- *Envelope
 			if errors.Is(err, io.EOF) {
 				return
 			}
-			ch <- &Envelope{Error: err}
+			select {
+			case ch <- &Envelope{Error: err}:
+			case <-ctx.Done():
+			}
 			return
 		}
 		if err := ctx.Err(); err != nil {
-			ch <- &Envelope{Error: err}
+			select {
+			case ch <- &Envelope{Error: err}:
+			case <-ctx.Done():
+			}
 			return
 		}
 

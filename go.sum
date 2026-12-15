@@ -1,5 +1,5 @@
-codeberg.org/miekg/dns v0.6.154 h1:CPKrsvAx2k3glE6AvpHgC6meryIl0VTQESdLSyoDJ1U=
-codeberg.org/miekg/dns v0.6.154/go.mod h1:GZQYwBsgLFxE+NImBtNZH/eph/CHD8oHuFVGOLHuaos=
+codeberg.org/miekg/dns v0.6.157 h1:RQDi+efeIdyQuxaS7fdO4fvPgfo7NmIyM9F3R/431ks=
+codeberg.org/miekg/dns v0.6.157/go.mod h1:GZQYwBsgLFxE+NImBtNZH/eph/CHD8oHuFVGOLHuaos=
 go.yaml.in/yaml/v4 v4.0.0 h1:/LG1pNO84Z4l603j/xMn69CcS5OYhMQ/f7l2LoQUGuw=
 go.yaml.in/yaml/v4 v4.0.0/go.mod h1:aZqd9kCMsGL7AuUv/m/PvWLdg5sjJsZ4oHDEnfPPfY0=
 golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=

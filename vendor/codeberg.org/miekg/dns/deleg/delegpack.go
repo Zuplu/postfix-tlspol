@@ -14,7 +14,7 @@ func Unpack(s *dnsnet.String) ([]Info, error) {
 		if !s.ReadUint16(&key) || !s.ReadUint16LengthPrefixed(&data.String) {
 			return nil, unpack.ErrOverflow
 		}
-		infoFn := KeyToInfo(key)
+		infoFn := keyToInfo(key)
 		if infoFn == nil {
 			return nil, unpack.Errorf("bad DELEG key")
 		}
@@ -35,7 +35,7 @@ func Unpack(s *dnsnet.String) ([]Info, error) {
 func Pack(infos []Info, msg []byte, off int) (off1 int, err error) {
 	prev := KeyMandatory
 	for _, info := range infos {
-		key := InfoToKey(info)
+		key := infoToKey(info)
 		if key < prev {
 			return len(msg), pack.Errorf("DELEG infos must be in ascending order")
 		}

@@ -7,10 +7,10 @@ package deleg
 import (
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 
 	"codeberg.org/miekg/dns/internal/reverse"
+	"codeberg.org/miekg/dns/pkg/dnsnet"
 )
 
 // Keys as defined in the DELEG draft.
@@ -32,19 +32,30 @@ type Info interface {
 	Clone() Info    // Clone returns a deep copy of the Info.
 }
 
-// KeyToString return the string representation for k.  For KeyReserved the empty string is returned. For
-// unknown keys "key"+value is returned, see section 2.1 of RFC 9460.
-func KeyToString(k uint16) string {
-	if k == KeyReserved {
-		return ""
-	}
-	if s, ok := keyToString[k]; ok {
-		return s
-	}
-	return "key" + strconv.Itoa(int(k))
+const key = "key"
+
+// The Packer interface defines the Pack and Unpack methods to convert to and from wire-format. This identical
+// to the [codeberg.org/miekg/dns.Packer] interface for RRs.
+type Packer interface {
+	Pack([]byte, int) (int, error)
+	Unpack(*dnsnet.String) error
 }
 
-var keyToString = map[uint16]string{
+// Parser is used for custom DELEG [Info] that are parsed from their text presentation. Note this interface is
+// kept identical to [codeberg.org/miekg/Parser], but tokens will only have a single token in token[0] and
+// origin is currently unused, even for all currently defined keys.
+type Parser interface {
+	Parse(tokens []string, origin string) error
+}
+
+// Type is used to implement private [Info] for DELEG records.
+type Typer interface {
+	Type() uint16
+}
+
+// KeyToString converts the key value to it's text presentation. See delegutil.KeyToString for a convience
+// function.
+var KeyToString = map[uint16]string{
 	KeyMandatory:         "mandatory",
 	KeyServerIPv4:        "server-ipv4",
 	KeyServerIPv6:        "server-ipv6",
@@ -52,57 +63,25 @@ var keyToString = map[uint16]string{
 	KeyIncludeDelegParam: "include-delegparam",
 }
 
-// StringtoKey is the reverse of KeyToString and takes keyXXXX into account.
-func StringToKey(s string) uint16 {
-	if k, ok := stringToKey[s]; ok {
-		return k
-	}
-	if !strings.HasPrefix(s, "key") {
-		return KeyReserved
-	}
+// StringToKey is the reverse of KeyToString.
+var StringToKey = reverse.Map(KeyToString)
 
-	k, err := strconv.Atoi(s[3:])
-	if err != nil {
-		return KeyReserved
-	}
-	return uint16(k)
-}
-
-var stringToKey = reverse.Map(keyToString)
-
-// KeyToInfo convert the key value to a Info.
-func KeyToInfo(k uint16) func() Info {
-	switch k {
-	case KeyMandatory:
-		return func() Info { return new(MANDATORY) }
-	case KeyServerIPv4:
-		return func() Info { return new(SERVERIPV4) }
-	case KeyServerIPv6:
-		return func() Info { return new(SERVERIPV6) }
-	case KeyServerName:
-		return func() Info { return new(SERVERNAME) }
-	case KeyIncludeDelegParam:
-		return func() Info { return new(INCLUDEDELEGPARAM) }
-	default:
-		return nil
-	}
+// KeyToInfo converts the key value to a Info.
+var KeyToInfo = map[uint16]func() Info{
+	KeyMandatory:         func() Info { return new(MANDATORY) },
+	KeyServerIPv4:        func() Info { return new(SERVERIPV4) },
+	KeyServerIPv6:        func() Info { return new(SERVERIPV6) },
+	KeyServerName:        func() Info { return new(SERVERNAME) },
+	KeyIncludeDelegParam: func() Info { return new(INCLUDEDELEGPARAM) },
 }
 
 // InfoToKey is the reverse of KeyToInfo.
-func InfoToKey(i Info) uint16 {
-	switch i.(type) {
-	case *MANDATORY:
-		return KeyMandatory
-	case *SERVERIPV4:
-		return KeyServerIPv4
-	case *SERVERIPV6:
-		return KeyServerIPv6
-	case *SERVERNAME:
-		return KeyServerName
-	case *INCLUDEDELEGPARAM:
-		return KeyIncludeDelegParam
-	}
-	return KeyReserved
+var InfoToKey = map[Info]uint16{
+	&MANDATORY{}:         KeyMandatory,
+	&SERVERIPV4{}:        KeyServerIPv4,
+	&SERVERIPV6{}:        KeyServerIPv6,
+	&SERVERNAME{}:        KeyServerName,
+	&INCLUDEDELEGPARAM{}: KeyIncludeDelegParam,
 }
 
 // MANDATORY info adds to required keys that must be interpreted for the RR
@@ -114,7 +93,7 @@ type MANDATORY struct {
 func (s *MANDATORY) String() string {
 	str := make([]string, len(s.Key))
 	for i, e := range s.Key {
-		str[i] = KeyToString(e)
+		str[i] = keyToString(e)
 	}
 	return strings.Join(str, ",")
 }
