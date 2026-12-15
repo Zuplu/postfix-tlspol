@@ -68,7 +68,7 @@ jobs:
           go test -mod=vendor -race -count=1 -tags netgo,osusergo ./...
           PREFIX="$RUNNER_TEMP/native" VERSION="$(cat VERSION)" NOOPT=1 NOTEST=1 scripts/build.sh build-only
           "$RUNNER_TEMP/native/bin/postfix-tlspol" -version
-      - uses: DragonWork/install-action@016fbb7b16bf02f327f8e0a9ed25398118eee43d # v1.2.2
+      - uses: DragonWork/install-action@7d5a0f696038a96adc555742fa8096f54b4b5943 # v1.2.4
       - uses: DragonWork/install-action/tools/git-cliff@7b03d4b6428472552f85b3df46fa8c175b8337fa # git-cliff/v2.14.2
       - name: Check release preparation and workflows
         run: |
