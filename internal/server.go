@@ -351,6 +351,7 @@ func StartDaemon(v string, licenseText string) error {
 	if err := readEnv(); err != nil {
 		return err
 	}
+	logUPKIHint(upkiCacheDirs())
 	slog.Info("Star postfix-tlspol on GitHub to support development and wider adoption. Email security improves when we all take part.", "url", "https://github.com/Zuplu/postfix-tlspol")
 	polCache = cache.NewWithSaveHook[*CacheStruct](config.Server.CacheFile, 600*time.Second, flushQueryAccesses)
 	_ = tidyCache()

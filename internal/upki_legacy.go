@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"syscall"
 
 	"github.com/cpu/go-upki/upki"
@@ -46,16 +44,7 @@ func checkUPKI(chains [][]*x509.Certificate) error {
 	if err == nil && len(scts) == 0 {
 		return nil
 	}
-	user, _ := os.UserCacheDir()
-	system := "/var/cache/upki/revocation"
-	subdir := "upki/revocation"
-	if runtime.GOOS == "darwin" {
-		subdir = "dev.rustls.upki/revocation"
-		system = "/Library/Caches/" + subdir
-	}
-	if user != "" {
-		user = filepath.Join(user, subdir)
-	}
+	user, system := upkiCacheDirs()
 	return checkUPKICaches(chains, user, system)
 }
 

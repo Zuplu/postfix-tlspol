@@ -103,7 +103,7 @@ The container sets `XDG_CACHE_HOME=/data`. Once Unbound is ready, the entrypoint
 
 To keep using a host-managed cache, mount the whole directory with `--mount type=bind,src=/var/cache/upki,dst=/var/cache/upki,readonly`. This mount takes precedence over the local cache and disables the bundled fetch job. The container runs as UID 1000 and needs read access to the files. To disable only scheduled and startup downloads while keeping the local cache, use `-e TLSPOL_UPKI_FETCH=0`.
 
-## Standalone cache updates
+## Standalone UPKI cache updates
 
 Install the UPKI CLI separately and schedule regular updates with your system's timer or scheduler. For a system cache, run the following as an updater with write access to `/var/cache/upki`, using the CLI's default configuration.
 

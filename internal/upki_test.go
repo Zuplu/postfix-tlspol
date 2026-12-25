@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -238,12 +239,36 @@ func TestUPKIPreservesVerification(t *testing.T) {
 	}
 }
 
-func TestUPKIMissingCache(t *testing.T) {
-	system := "/var/cache/upki/revocation/index.bin"
-	if runtime.GOOS == "darwin" {
-		system = "/Library/Caches/dev.rustls.upki/revocation/index.bin"
+func TestUPKIInstallHint(t *testing.T) {
+	bin, cache := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	logUPKIHint("", cache)
+	if !bytes.Contains(logs.Bytes(), []byte("level=INFO")) || !bytes.Contains(logs.Bytes(), []byte("#standalone-upki-cache-updates")) {
+		t.Fatalf("missing UPKI setup advice: %s", logs.String())
 	}
-	if _, err := os.Stat(system); !errors.Is(err, os.ErrNotExist) {
+	logs.Reset()
+	if err := os.WriteFile(filepath.Join(cache, "index.bin"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	logUPKIHint(cache, bin)
+	logUPKIHint("", cache)
+	if err := os.WriteFile(filepath.Join(bin, "upki"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	logUPKIHint("", bin)
+	if logs.Len() != 0 {
+		t.Fatalf("unexpected UPKI setup advice: %s", logs.String())
+	}
+}
+
+func TestUPKIMissingCache(t *testing.T) {
+	_, system := upkiCacheDirs()
+	if _, err := os.Stat(filepath.Join(system, "index.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Skip("automatic discovery also searches the host's system cache")
 	}
 	s := newUPKIServer(t, testSCT(t))

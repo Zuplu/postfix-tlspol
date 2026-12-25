@@ -496,6 +496,10 @@ install_systemd_service() {
     return 0
   fi
 
+  if ! command -v upki > /dev/null 2>&1 && [ ! -f /var/cache/upki/revocation/index.bin ]; then
+    log_info "INFO Install UPKI on this host and schedule regular cache updates to enable offline HTTPS certificate revocation checks. See https://github.com/Zuplu/postfix-tlspol#standalone-upki-cache-updates"
+  fi
+
   want_socket=0
   if [ "$socket_unit_existed" -eq 0 ] || [ "$socket_unit_was_enabled" -eq 1 ]; then
     want_socket=1
