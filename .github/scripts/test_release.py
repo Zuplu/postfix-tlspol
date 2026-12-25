@@ -254,7 +254,11 @@ class ReleaseTests(unittest.TestCase):
         manifest["manifests"].append({"platform": {"os": "linux", "architecture": "riscv64"}})
         selected = release.docker_platforms(manifest)["include"]
         self.assertEqual(len(selected), 10)
-        self.assertIn({"platform": "linux/riscv64"}, selected)
+        self.assertEqual([row["platform"] for row in selected], list(release.PLATFORMS))
+        self.assertEqual(
+            {row["platform"] for row in selected if row["qemu"]},
+            {"linux/arm/v6", "linux/arm/v7", "linux/ppc64le", "linux/riscv64", "linux/s390x"},
+        )
         manifest["manifests"].pop(0)
         with self.assertRaisesRegex(ValueError, "required platform"):
             release.docker_platforms(manifest)

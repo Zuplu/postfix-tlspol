@@ -380,7 +380,7 @@ def docker_platforms(manifest):
     for target in PLATFORMS:
         base = "linux/amd64" if target.startswith("linux/amd64/") else target
         require(base in available, "Pinned Alpine base is missing required platform " + target + "; update the base digest; a partial release is forbidden")
-        selected.append({"platform": target})
+        selected.append({"platform": target, "qemu": base not in ("linux/amd64", "linux/386", "linux/arm64")})
     return {"include": selected}
 
 

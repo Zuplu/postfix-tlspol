@@ -3,3 +3,9 @@ self-hosted-runner:
   labels:
     - ubuntu-26.04
     - ubuntu-26.04-arm
+
+# actionlint v1.7.12 predates GitHub's concurrency queue setting.
+paths:
+  .github/workflows/build-docker.yaml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'
