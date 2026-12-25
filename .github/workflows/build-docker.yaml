@@ -198,6 +198,18 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
           cache-to: type=gha,mode=max,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
+      - name: Cache the UPKI CLI independently
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: deployments/Dockerfile
+          target: upki-artifact
+          platforms: ${{ matrix.platform }}
+          outputs: type=cacheonly
+          cache-from: |
+            type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
+            type=gha,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
+          cache-to: type=gha,mode=min,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
       - name: Assemble the selected platform
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -216,6 +228,7 @@ jobs:
           cache-from: |
             type=gha,scope=go-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/go.json', 'go.mod', 'go.sum') }}
             type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
+            type=gha,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
           labels: |
             org.opencontainers.image.title=postfix-tlspol
             org.opencontainers.image.source=https://github.com/Zuplu/postfix-tlspol
@@ -233,7 +246,7 @@ jobs:
           build-args: VERSION=${{ needs.metadata.outputs.version }}
           load: true
           tags: postfix-tlspol:check
-      - name: Check startup, DNS, application queries and shutdown offline
+      - name: Check startup, UPKI retries, DNS, application queries and shutdown offline
         if: matrix.platform == 'linux/amd64'
         run: python3 .github/scripts/test-container.py postfix-tlspol:check
       - name: Export digest

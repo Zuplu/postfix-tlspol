@@ -42,7 +42,7 @@ build_ldflags="$LDFLAGS -pie -L/native/lib"
 CC=cc CFLAGS="$build_cflags -fno-lto" LDFLAGS="$build_ldflags -fno-lto" \
   ./configure --build="$cpu-build-linux-musl" --host="$triplet" \
   --prefix=/usr --sysconfdir=/etc --with-conf-file=/etc/unbound/unbound.conf \
-  --with-pidfile= --with-rootkey-file=/var/lib/unbound/trusted-key.key \
+  --with-pidfile= --with-rootkey-file=/data/unbound/trusted-key.key \
   --with-ssl=/native --with-libevent=no --with-pthreads \
   --without-pythonmodule --without-pyunbound --without-libnghttp2 \
   --without-libngtcp2 --disable-shared --enable-flto --disable-rpath \

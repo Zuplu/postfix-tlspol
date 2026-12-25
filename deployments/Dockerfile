@@ -41,7 +41,7 @@ RUN python3 /inputs/.github/scripts/dependencies.py fetch unbound --output /sour
 
 # QEMU compiles non-native targets. Compiler programs use the base CPU level;
 # optimized AMD64 outputs are linked but never executed in this stage.
-FROM ${ALPINE_IMAGE} AS unbound-build
+FROM ${ALPINE_IMAGE} AS openssl-build
 RUN apk add --no-cache gcc binutils make \
   musl-dev fortify-headers perl \
   expat-dev linux-headers
@@ -49,9 +49,47 @@ COPY --from=native-sources /sources/openssl.tar.gz /sources/openssl.tar.gz
 COPY scripts/build-unbound.sh scripts/platform.sh /inputs/scripts/
 ARG TARGETPLATFORM
 RUN sh /inputs/scripts/build-unbound.sh openssl
+
+FROM openssl-build AS unbound-build
 COPY --from=native-sources /sources/unbound.tar.gz /sources/unbound.tar.gz
 COPY --from=native-sources /inputs/deployments/dependencies/ /inputs/deployments/dependencies/
 RUN sh /inputs/scripts/build-unbound.sh unbound
+
+# Use the CLI's published Cargo.lock and the same verified OpenSSL as Unbound.
+FROM source-tools AS upki-source
+COPY deployments/dependencies/upki.json /inputs/deployments/dependencies/
+RUN python3 /inputs/.github/scripts/dependencies.py fetch upki --output /sources/upki.crate
+
+FROM openssl-build AS upki-build
+RUN apk add --no-cache cargo rust
+COPY --from=upki-source /sources/upki.crate /sources/
+WORKDIR /work/upki
+ARG CARGO_BUILD_JOBS
+# The Alpine target supplies the ABI. Keep build scripts and proc macros
+# runnable on the builder by passing the CPU flags only to Cargo's target.
+RUN . /inputs/scripts/platform.sh \
+  && target="$(rustc --print host-tuple)" \
+  && echo "Building UPKI for $TARGETPLATFORM ($target, $RUST_CPU)" \
+  && rustc --print target-cpus | awk -v cpu="$RUST_CPU" '$1 == cpu {found=1} END {exit !found}' \
+  && tar -xzf /sources/upki.crate --strip-components=1 \
+  && OPENSSL_STATIC=1 OPENSSL_DIR=/native TARGET_CFLAGS="$CPU_FLAGS" \
+     RUSTFLAGS="-C target-cpu=$RUST_CPU -C target-feature=+crt-static" \
+     cargo build --target "$target" --locked --release --no-default-features --features fetch-native-tls --bin upki \
+  && install -Ds -m 0755 "target/$target/release/upki" /out/usr/bin/upki \
+  && ! readelf -d /out/usr/bin/upki | grep -q NEEDED
+# Retain the notices shipped with the statically linked crates.
+RUN set -eu; notices=/out/usr/share/postfix-tlspol/upki-dependencies.txt; \
+  for crate in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/*; do \
+    for file in "$crate"/LICENSE* "$crate"/COPYING* "$crate"/NOTICE*; do \
+      [ -f "$file" ] || continue; \
+      printf '\n%s/%s\n\n' "${crate##*/}" "${file##*/}"; cat "$file"; \
+    done; \
+  done > "$notices"; test -s "$notices"
+
+FROM scratch AS upki-artifact
+COPY --from=upki-build /out/usr/bin/upki /usr/bin/
+COPY --from=upki-build /out/usr/share/postfix-tlspol/upki-dependencies.txt /usr/share/postfix-tlspol/
+COPY --chmod=0644 deployments/dependencies/upki.LICENSE deployments/dependencies/upki.json /usr/share/postfix-tlspol/
 
 # Supplement the image scanner with explicit static-library/toolchain provenance.
 FROM source-tools AS dependency-sbom
@@ -61,7 +99,7 @@ RUN python3 /inputs/.github/scripts/dependencies.py sbom all --output /dependenc
 # C: an explicit runtime closure from the pinned base, not its entire rootfs.
 FROM ${ALPINE_IMAGE} AS runtime-files
 RUN mkdir -p /rootfs/bin /rootfs/lib /rootfs/etc/ssl/certs \
-    /rootfs/etc/postfix-tlspol /rootfs/etc/unbound /rootfs/data /rootfs/var/lib/unbound /rootfs/tmp \
+    /rootfs/etc/postfix-tlspol /rootfs/etc/unbound /rootfs/data /rootfs/tmp \
   && cp /bin/busybox /rootfs/bin/ \
   && for app in sh nslookup wget mkdir chmod cp mv seq sleep; do ln -s busybox "/rootfs/bin/$app"; done \
   && cp -L /lib/ld-musl-*.so.1 /rootfs/lib/ \
@@ -70,10 +108,9 @@ RUN mkdir -p /rootfs/bin /rootfs/lib /rootfs/etc/ssl/certs \
   && printf 'default:x:1000:1000:default:/data:/bin/sh\n' > /rootfs/etc/passwd \
   && printf 'default:x:1000:\n' > /rootfs/etc/group \
   && chmod 1777 /rootfs/tmp \
-  && chown 1000:1000 /rootfs/data /rootfs/var/lib/unbound \
-  && chmod 0700 /rootfs/var/lib/unbound
+  && chown 1000:1000 /rootfs/data
 COPY configs/config.default.yaml /rootfs/etc/postfix-tlspol/config.yaml
-COPY deployments/unbound.conf deployments/trusted-key.initial /rootfs/etc/unbound/
+COPY --chmod=0644 deployments/unbound.conf deployments/trusted-key.initial /rootfs/etc/unbound/
 COPY --chmod=0755 deployments/entrypoint.sh /rootfs/entrypoint.sh
 RUN sed -i -e 's/127\.0\.0\.1:8642/0.0.0.0:8642/' \
   -e 's/#address:/address:/' -e 's/127\.0\.0\.53:53/127.0.0.1:8053/' \
@@ -83,10 +120,15 @@ RUN sed -i -e 's/127\.0\.0\.1:8642/0.0.0.0:8642/' \
 
 FROM scratch
 COPY --from=runtime-files /rootfs/ /
-COPY --from=go-build /out/ /
-COPY --from=unbound-build /out/ /
+# Keep application binaries separate from host package paths and writable state.
+COPY --from=go-build /out/usr/bin/ /tlspol-bin/
+COPY --from=unbound-build /out/usr/sbin/ /tlspol-bin/
+COPY --from=upki-artifact /usr/bin/ /tlspol-bin/
+COPY --from=go-build /out/usr/share/ /usr/share/
+COPY --from=unbound-build /out/usr/share/ /usr/share/
+COPY --from=upki-artifact /usr/share/ /usr/share/
 COPY --from=dependency-sbom /dependencies.cdx.json /usr/share/postfix-tlspol/dependencies.cdx.json
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PATH=/tlspol-bin:/bin XDG_CACHE_HOME=/data
 USER default
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD nslookup -type=SOA . 127.0.0.1:8053 >/dev/null 2>&1 \

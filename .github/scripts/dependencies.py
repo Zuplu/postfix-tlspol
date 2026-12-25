@@ -21,6 +21,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[2]
 LOCKS = ROOT / "deployments/dependencies"
 STABLE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+COMPONENTS = {"go": "Go", "unbound": "Unbound", "openssl": "OpenSSL", "upki": "upki-cli"}
 
 
 def require(condition, message):
@@ -99,6 +100,10 @@ def signature(archive, detached, key, fingerprint):
         require(result.returncode == 0 and good and not bad and valid == [fingerprint], f"OpenPGP verification failed: {archive}\n{result.stderr}")
 
 
+def upki_url(version):
+    return f"https://static.crates.io/crates/upki-cli/upki-cli-{version}.crate"
+
+
 def validate(component, lock):
     version = lock["version"]
     require(STABLE.fullmatch(version), f"{component}: expected an exact stable version")
@@ -106,6 +111,10 @@ def validate(component, lock):
         require(set(lock["archives"]) == {"amd64", "arm64"}, "Missing Go build-host archive")
         artifacts = lock["archives"]
         urls = {arch: f"https://dl.google.com/go/go{version}.linux-{arch}.tar.gz" for arch in artifacts}
+    elif component == "upki":
+        require(set(lock) == {"version", "url", "sha256"}, "Unexpected upki-cli lock fields")
+        artifacts = {component: lock}
+        urls = {component: upki_url(version)}
     else:
         artifacts = {component: lock}
         prefix = "https://nlnetlabs.nl/downloads/unbound" if component == "unbound" else f"https://github.com/openssl/openssl/releases/download/openssl-{version}"
@@ -113,7 +122,8 @@ def validate(component, lock):
     for name, artifact in artifacts.items():
         require(artifact["url"] == urls[name], f"{component}: unexpected source URL")
         require(re.fullmatch(r"[0-9a-f]{64}", artifact["sha256"]), f"{component}: invalid checksum")
-    require(re.fullmatch(r"[0-9A-F]{40}", lock["signer"]), f"Invalid {component} signing fingerprint")
+    if component != "upki":
+        require(re.fullmatch(r"[0-9A-F]{40}", lock["signer"]), f"Invalid {component} signing fingerprint")
 
 
 def fetch(component, lock, output, arch="amd64"):
@@ -130,10 +140,12 @@ def fetch(component, lock, output, arch="amd64"):
         archive = Path(directory) / "archive"
         download(artifact["url"], archive)
         checksum(archive, artifact["sha256"])
-        detached = Path(directory) / "signature.asc"
-        download(artifact["url"] + ".asc", detached)
-        key = {"go": "google.asc", "unbound": "nlnetlabs.asc", "openssl": "openssl.asc"}[component]
-        signature(archive, detached, LOCKS / key, lock["signer"])
+        # crates.io publishes SHA-256 checksums in its index, without detached signatures.
+        if component != "upki":
+            detached = Path(directory) / "signature.asc"
+            download(artifact["url"] + ".asc", detached)
+            key = {"go": "google.asc", "unbound": "nlnetlabs.asc", "openssl": "openssl.asc"}[component]
+            signature(archive, detached, LOCKS / key, lock["signer"])
         archive.replace(output)
 
 
@@ -152,6 +164,15 @@ def upstream_checksum(url, filename):
 
 
 def discover(component, old):
+    if component == "upki":
+        index = metadata("https://index.crates.io/up/ki/upki-cli")
+        releases = [json.loads(line) for line in index.splitlines()]
+        stable = [item for item in releases if item["name"] == "upki-cli"
+                  and item["yanked"] is False and STABLE.fullmatch(item["vers"])]
+        require(stable, "No stable upki-cli release in the crates.io index")
+        newest = max(stable, key=lambda item: tuple(map(int, item["vers"].split("."))))
+        version = newest["vers"]
+        return {"version": version, "url": upki_url(version), "sha256": newest["cksum"]}
     if component == "go":
         releases = json.loads(metadata("https://go.dev/dl/?mode=json"))
         releases = [item for item in releases if item.get("stable") and STABLE.fullmatch(item["version"].removeprefix("go"))]
@@ -209,7 +230,7 @@ def dependency_pull_request(component):
     require(current["encoding"] == "base64", "Unexpected dependency file encoding")
     current_content = base64.b64decode(current["content"]).decode()
     require(current_content in (before, content), "Existing update branch has different dependency edits; review it manually")
-    display = {"go": "Go", "unbound": "Unbound", "openssl": "OpenSSL"}[component]
+    display = COMPONENTS[component]
     title = f"build(docker): update {display} to " + lock["version"]
     if current_content != content:
         head = signed_commit(api, branch, head, {name: content}, title)
@@ -225,7 +246,7 @@ def dependency_pull_request(component):
     else:
         pr = api("POST", "pulls", {
             "title": title, "head": branch, "base": "main",
-            "body": f"Update the pinned {display} {lock['version']} input for the Docker build. Unbound and OpenSSL are bundled only in the Docker image; standalone archives contain the postfix-tlspol executable.\n\nRelease builds continue to use checked-in inputs. The archives passed their version-specific SHA-256 checks." + (f"\nOpenPGP signer: `{lock['signer']}`" if "signer" in lock else ""),
+            "body": f"Update the pinned {display} {lock['version']} input for the Docker build. Only the Docker image bundles Unbound, OpenSSL and the UPKI CLI.\n\nRelease builds continue to use checked-in inputs. The archives passed their version-specific SHA-256 checks." + (f"\nOpenPGP signer: `{lock['signer']}`" if "signer" in lock else ""),
         })
         print("Opened dependency pull request: " + pr["html_url"])
     # GITHUB_TOKEN PRs do not emit pull_request workflow events. Explicitly
@@ -241,7 +262,7 @@ def dependency_pull_request(component):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("fetch", "check", "update", "sbom"))
-    parser.add_argument("component", choices=("go", "unbound", "openssl", "all"))
+    parser.add_argument("component", choices=(*COMPONENTS, "all"))
     parser.add_argument("--arch", default="amd64")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--pull-request", action="store_true", help="Open signed dependency update PRs after verification")
@@ -251,7 +272,7 @@ def main():
         from release import git
         require(not git(ROOT, "status", "--porcelain", "--untracked-files=no"), "Signed update PRs require a clean checkout")
     require(args.command != "fetch" or args.component != "all", "Fetch one component at a time")
-    components = ("go", "unbound", "openssl") if args.component == "all" else (args.component,)
+    components = COMPONENTS if args.component == "all" else (args.component,)
     changes = {}
     sbom_components = []
     for component in components:
@@ -262,8 +283,8 @@ def main():
             artifacts = list(lock["archives"].values()) if component == "go" else [lock]
             sbom_components.append({
                 "type": "application" if component != "openssl" else "library",
-                "name": component, "version": lock["version"],
-                "purl": f"pkg:generic/{component}@{lock['version']}",
+                "name": "upki-cli" if component == "upki" else component, "version": lock["version"],
+                "purl": f"pkg:cargo/upki-cli@{lock['version']}" if component == "upki" else f"pkg:generic/{component}@{lock['version']}",
                 "hashes": [{"alg": "SHA-256", "content": item["sha256"]} for item in artifacts],
                 "externalReferences": [{"type": "distribution", "url": item["url"]} for item in artifacts],
                 "properties": [{"name": "postfix-tlspol:role", "value": "build-toolchain" if component == "go" else "runtime"}],

@@ -22,8 +22,6 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     volumes:
       - postfix-tlspol-data:/data
-      - postfix-tlspol-unbound:/var/lib/unbound
 
 volumes:
   postfix-tlspol-data:
-  postfix-tlspol-unbound:

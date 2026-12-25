@@ -27,7 +27,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Prepare verified dependency updates and signed pull requests
+      - name: Check Go, OpenSSL, Unbound and crates.io upki-cli for signed update PRs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

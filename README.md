@@ -46,14 +46,14 @@ List of repositories serving prebuilt and packaged versions of postfix-tlspol:
 
 # Install via Docker
 
-Installation with Docker simplifies setup, as it contains its own properly configured DNS resolver, `Unbound`. The image itself is only about 11 MB (compressed).
+The prebuilt image includes a validating Unbound DNS resolver and the UPKI cache updater. The programs live in `/tlspol-bin` on the container's `PATH`. This avoids a conflict with host AppArmor profiles attached to `/usr/sbin/unbound` on some rootless Docker installations.
+
+A single volume mounted at `/data` holds the policy cache, instance identifier, UPKI data and Unbound's DNSSEC trust anchor.
 
 ```sh
 docker volume create postfix-tlspol-data
-docker volume create postfix-tlspol-unbound
 docker run -d \
     -v postfix-tlspol-data:/data \
-    -v postfix-tlspol-unbound:/var/lib/unbound \
     -p 127.0.0.1:8642:8642 \
     --read-only \
     --cap-drop ALL \
@@ -66,13 +66,26 @@ docker run -d \
     zuplu/postfix-tlspol:latest
 ```
 
-Jump to *Postfix configuration* to integrate the socketmap server.
-
-To update, run `docker pull zuplu/postfix-tlspol:latest`, then stop and remove the container and repeat the `docker run ...` command. Reuse the same named volumes to preserve the cache, instance identifier and DNSSEC trust anchors.
-
-To disable prefetching, pass `-e TLSPOL_PREFETCH=0` to the above command.
-
 The image health check verifies both the local validating resolver and the policy server. The entrypoint supervises both processes and exits if either one fails, allowing the restart policy to recover the complete service.
+
+To disable prefetching, pass `-e TLSPOL_PREFETCH=0` to `docker run`. See *Postfix configuration* to integrate the socketmap server.
+
+## Upgrade an existing container
+
+Always reuse your existing `/data` volume. If you also have a volume at `/var/lib/unbound`, **keep it mounted for the first start of the new image**. A read-only mount works. The entrypoint warns about the old mount and copies its DNSSEC trust anchor to `/data/unbound/trusted-key.key` before starting Unbound. It preserves any nonempty anchor already in `/data` and leaves the old volume untouched.
+
+For `docker run`, check the current mounts before replacing the container. Pull the new image, stop and remove the old container, then repeat the run command above with your original options. For a two-volume installation, include the old mount for this first run, for example `-v postfix-tlspol-unbound:/var/lib/unbound:ro`.
+
+```sh
+docker inspect --format '{{range .Mounts}}{{println .Destination .Name .Source}}{{end}}' postfix-tlspol
+docker pull zuplu/postfix-tlspol:latest
+docker stop postfix-tlspol
+docker rm postfix-tlspol
+```
+
+For Compose, keep the same project name and existing mounts while running `docker compose pull` and `docker compose up -d`. If you build from this repository, run `scripts/build.sh docker` **before removing the old container**. The installer detects its Unbound mount and imports the trust anchor before switching to the new Compose file.
+
+Once the container is healthy and `docker exec postfix-tlspol sh -c 'test -s /data/unbound/trusted-key.key'` succeeds, you can drop the old mount when recreating the container. Keep the old volume for rollback. Avoid `docker compose down -v`, which removes volumes.
 
 # Offline certificate revocation checks
 
@@ -83,6 +96,12 @@ A confirmed revocation (`upki=revoked`) or a cache processing error (`upki=check
 On Linux the first available index wins. The search starts in `$XDG_CACHE_HOME/upki/revocation` (by default `$HOME/.cache/upki/revocation`) and then checks `/var/cache/upki/revocation`. The directory contains `index.bin` and its filters. New handshakes pick up cache rotations without a restart.
 
 Go 1.27.5 builds use the vendored pure-Go checker. Builds with Go 1.28rc1 or later use native `crypto/tls` discovery, which can be disabled with `GODEBUG=tlsupki=0`. Neither backend fetches revocation data.
+
+## Docker cache updates
+
+The container sets `XDG_CACHE_HOME=/data`. Once Unbound is ready, the entrypoint runs `upki fetch` in the background on every start and then [about every two hours](https://github.com/rustls/upki/blob/main/PACKAGING.md). It reuses `/data/upki/revocation` across restarts and upgrades. A failed refresh logs a warning and leaves the service running with the available data. On a first start, checks can proceed without revocation coverage until the first successful fetch.
+
+To keep using a host-managed cache, mount the whole directory with `--mount type=bind,src=/var/cache/upki,dst=/var/cache/upki,readonly`. This mount takes precedence over the local cache and disables the bundled fetch job. The container runs as UID 1000 and needs read access to the files. To disable only scheduled and startup downloads while keeping the local cache, use `-e TLSPOL_UPKI_FETCH=0`.
 
 ## Standalone cache updates
 
@@ -114,6 +133,8 @@ Alternatively, set `TLSPOL_VERSION_CHECK=0` (for Docker, add `-e TLSPOL_VERSION_
 # Install from source
 
 ## Build a Docker container from source
+
+The Docker build compiles the UPKI CLI for the selected platform, including separate x86-64, x86-64-v2 and x86-64-v3 variants. The runtime image includes only the matching UPKI executable, its licenses and version metadata. Cargo and Rust stay in the build stage.
 
 ```sh
 git clone https://github.com/Zuplu/postfix-tlspol
