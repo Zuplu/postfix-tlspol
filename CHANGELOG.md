@@ -1,3 +1,13 @@
+## What's Changed in v1.17.0 (2026-12-25)
+
+* build(deps): bump golang.org/x/crypto from 0.61.0 to 0.62.0 in the golang-x group (#255) by @dependabot[bot] in [#255](https://github.com/Zuplu/postfix-tlspol/pull/255)
+* feat(tls): check outbound HTTPS certificates against offline UPKI data by @DragonWork
+* feat(docker): bundle UPKI per platform and share the data volume by @DragonWork
+* feat: suggest UPKI setup during installation and daemon startup by @DragonWork
+* docs: split Postfix administration guides out of the README by @DragonWork
+
+**Full Changelog**: https://github.com/Zuplu/postfix-tlspol/compare/v1.16.2...v1.17.0
+
 ## What's Changed in v1.16.2 (2026-12-15)
 
 * fix(dane): validate full TLSA data by selector by @DragonWork
