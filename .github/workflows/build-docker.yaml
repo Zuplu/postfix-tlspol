@@ -174,9 +174,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/binaries"
           cp LICENSE "$RUNNER_TEMP/go-artifact/"
+          cp vendor/github.com/cpu/go-upki/LICENSE "$RUNNER_TEMP/go-artifact/go-upki.LICENSE"
           name="postfix-tlspol-v$RELEASE_VERSION-$PLATFORM_ID.tar.gz"
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-            -C "$RUNNER_TEMP/go-artifact" -czf "$RUNNER_TEMP/binaries/$name" postfix-tlspol LICENSE
+            -C "$RUNNER_TEMP/go-artifact" -czf "$RUNNER_TEMP/binaries/$name" postfix-tlspol LICENSE go-upki.LICENSE
           cd "$RUNNER_TEMP/binaries"
           sha256sum "$name" > "$name.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -152,12 +152,10 @@ var httpClient = &http.Client{
 	},
 	Transport: &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify:     false,            // Ensure SSL certificate validation
-			MinVersion:             tls.VersionTLS12, // set minimum to TLSv1.2
+		TLSClientConfig: outboundTLSConfig(&tls.Config{
+			MinVersion:             tls.VersionTLS12,
 			SessionTicketsDisabled: true,
-			ClientSessionCache:     nil,
-		},
+		}),
 		IdleConnTimeout:   1 * time.Second,
 		MaxIdleConns:      1,
 		DisableKeepAlives: true,
@@ -380,8 +378,8 @@ func checkMtaSts(ctx context.Context, domain string, mayRetry bool) (string, str
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return "TEMP", "", 0
 		}
-		if attempt == attempts {
-			logPolicyLookupFailure(ctx, "Error during MTA-STS lookup", "domain", domain, "error", err, "attempts", attempts)
+		if attempt == attempts || isUPKIRevoked(err) {
+			logPolicyLookupFailure(ctx, "Error during MTA-STS lookup", "domain", domain, "error", err, "attempts", attempt, upkiLogAttr(err))
 			return "TEMP", "", 0
 		}
 		if !waitPolicyRetry(ctx, attempt) {

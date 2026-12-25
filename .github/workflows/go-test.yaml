@@ -57,7 +57,7 @@ jobs:
           printf 'GOTOOLCHAIN=local\n' >> "$GITHUB_ENV"
       - name: Check formatting and vendored dependencies
         run: |
-          test -z "$(gofmt -l main.go internal)"
+          test -z "$(gofmt -l main.go upki_go128.go internal)"
           go mod tidy
           go mod vendor
           git diff --exit-code -- go.mod go.sum vendor
@@ -68,6 +68,18 @@ jobs:
           go test -mod=vendor -race -count=1 -tags netgo,osusergo ./...
           PREFIX="$RUNNER_TEMP/native" VERSION="$(cat VERSION)" NOOPT=1 NOTEST=1 scripts/build.sh build-only
           "$RUNNER_TEMP/native/bin/postfix-tlspol" -version
+          go version -m "$RUNNER_TEMP/native/bin/postfix-tlspol" | grep -F 'github.com/cpu/go-upki'
+      - name: Check native UPKI with Go 1.28rc1
+        env:
+          GOTOOLCHAIN: go1.28rc1
+        run: |
+          test "$(go env GOVERSION)" = go1.28rc1
+          go vet -mod=vendor -tags netgo,osusergo ./...
+          go test -mod=vendor -race -count=1 -tags netgo,osusergo ./...
+          CGO_ENABLED=0 go build -mod=vendor -tags netgo,osusergo -o "$RUNNER_TEMP/tlspol-rc" .
+          go version -m "$RUNNER_TEMP/tlspol-rc" > "$RUNNER_TEMP/rc-buildinfo"
+          grep -F 'tlsupki=1' "$RUNNER_TEMP/rc-buildinfo"
+          if grep -F 'github.com/cpu/go-upki' "$RUNNER_TEMP/rc-buildinfo"; then exit 1; fi
       - uses: DragonWork/install-action@7d5a0f696038a96adc555742fa8096f54b4b5943 # v1.2.4
       - uses: DragonWork/install-action/tools/git-cliff@7b03d4b6428472552f85b3df46fa8c175b8337fa # git-cliff/v2.14.2
       - name: Check release preparation and workflows

@@ -8,6 +8,7 @@ package tlspol
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
@@ -128,6 +129,7 @@ func newVersionCheckClient() *http.Client {
 		},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
+			TLSClientConfig:       outboundTLSConfig(&tls.Config{}),
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   5 * time.Second,
@@ -294,7 +296,7 @@ func runVersionCheckCycle(ctx context.Context, client *http.Client, id, current 
 			return
 		}
 		if err != nil {
-			slog.Warn("Version check failed; mail policy service is unaffected", "attempt", attempt+1, "max-attempts", versionCheckRetries+1, "error", err)
+			slog.Warn("Version check failed; mail policy service is unaffected", "attempt", attempt+1, "max-attempts", versionCheckRetries+1, "error", err, upkiLogAttr(err))
 			continue
 		}
 		if newerStableVersion(current, latest) {

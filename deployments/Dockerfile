@@ -19,7 +19,7 @@ COPY go.mod go.sum ./
 COPY vendor/ vendor/
 COPY scripts/build.sh scripts/platform.sh scripts/
 COPY configs/config.default.yaml configs/config.default.yaml
-COPY main.go LICENSE ./
+COPY main.go upki_go128.go LICENSE ./
 COPY internal/ internal/
 ARG TARGETPLATFORM
 ARG VERSION=0.0.0-dev
@@ -27,6 +27,7 @@ RUN PREFIX=/out NOTEST=1 scripts/build.sh build-only \
   && mkdir -p /out/usr/bin /out/usr/share/postfix-tlspol \
   && mv /out/bin/postfix-tlspol /out/usr/bin/ \
   && cp /inputs/deployments/dependencies/go.json /out/usr/share/postfix-tlspol/ \
+  && cp vendor/github.com/cpu/go-upki/LICENSE /out/usr/share/postfix-tlspol/go-upki.LICENSE \
   && rm -rf /out/bin /out/etc /out/var /root/.cache/go-build /src/build
 
 FROM scratch AS go-artifact

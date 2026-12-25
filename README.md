@@ -74,6 +74,26 @@ To disable prefetching, pass `-e TLSPOL_PREFETCH=0` to the above command.
 
 The image health check verifies both the local validating resolver and the policy server. The entrypoint supervises both processes and exits if either one fails, allowing the restart policy to recover the complete service.
 
+# Offline certificate revocation checks
+
+postfix-tlspol checks the HTTPS server certificate for MTA-STS policy downloads and DNS-over-HTTPS version checks against a local [UPKI](https://github.com/rustls/upki) cache. Postfix continues to verify SMTP certificates. Standard certificate and hostname verification always applies.
+
+A confirmed revocation (`upki=revoked`) or a cache processing error (`upki=check_failed`) fails the request. A failed MTA-STS refresh leaves an unexpired policy in force until its original expiry, even if the endpoint would have returned `mode: none`. A failed version check affects only version reporting. If no cache is accessible, the certificate lacks embedded Signed Certificate Timestamps (SCTs), or the filters have insufficient coverage, the connection can proceed.
+
+On Linux the first available index wins. The search starts in `$XDG_CACHE_HOME/upki/revocation` (by default `$HOME/.cache/upki/revocation`) and then checks `/var/cache/upki/revocation`. The directory contains `index.bin` and its filters. New handshakes pick up cache rotations without a restart.
+
+Go 1.27.5 builds use the vendored pure-Go checker. Builds with Go 1.28rc1 or later use native `crypto/tls` discovery, which can be disabled with `GODEBUG=tlsupki=0`. Neither backend fetches revocation data.
+
+## Standalone cache updates
+
+Install the UPKI CLI separately and schedule regular updates with your system's timer or scheduler. For a system cache, run the following as an updater with write access to `/var/cache/upki`, using the CLI's default configuration.
+
+```sh
+XDG_CACHE_HOME=/var/cache upki fetch
+```
+
+The bundled systemd unit uses `DynamicUser=yes` and `ProtectHome=yes`. Give the service read access to the system cache files and search permission on the directories. Only the updater needs write access.
+
 # Version checks and active installations count
 
 By default, postfix-tlspol checks the latest published stable version at startup and once a day. Each attempt randomly selects Cloudflare, Google or Quad9 and sends a DNS-over-HTTPS TXT query to `tlspol.zuplu.net`. Failed checks get up to three retries, 30 minutes apart. They never interrupt mail policy service, and updates are not installed automatically.
