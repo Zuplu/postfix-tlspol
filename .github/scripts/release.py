@@ -369,6 +369,14 @@ def docker_metadata(root, version):
     return {"version": version, "commit": git(root, "rev-parse", "HEAD"), "tags": tags}
 
 
+def alpine_image(dockerfile):
+    lines = (line.strip() for line in dockerfile.splitlines())
+    first = next((line for line in lines if line and not line.startswith("#")), "")
+    pin = re.fullmatch(r"ARG\s+ALPINE_IMAGE=(alpine:[0-9.]+@sha256:[0-9a-f]{64})", first)
+    require(pin, "Expected a digest-pinned Alpine base image")
+    return pin.group(1)
+
+
 def docker_platforms(manifest):
     available = set()
     for descriptor in manifest.get("manifests", []):
@@ -432,8 +440,7 @@ def main():
     elif args.command == "docker-metadata":
         print(json.dumps(docker_metadata(ROOT, args.version)))
     elif args.command == "docker-platforms":
-        image = (ROOT / "deployments/Dockerfile").read_text().splitlines()[0].removeprefix("ARG ALPINE_IMAGE=")
-        require(re.fullmatch(r"alpine:[0-9.]+@sha256:[0-9a-f]{64}", image), "Expected a digest-pinned Alpine base image")
+        image = alpine_image((ROOT / "deployments/Dockerfile").read_text())
         manifest = json.loads(registry_retry(["docker", "buildx", "imagetools", "inspect", "--raw", image]))
         print(json.dumps(docker_platforms(manifest)))
     elif args.command == "docker-descriptors":

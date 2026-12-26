@@ -264,6 +264,15 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required platform"):
             release.docker_platforms(manifest)
 
+    def test_alpine_pin_allows_dockerfile_headers(self):
+        dockerfile = (release.ROOT / "deployments/Dockerfile").read_text()
+        image = release.alpine_image(dockerfile)
+        self.assertIn("ARG ALPINE_IMAGE=" + image, dockerfile.splitlines())
+        self.assertEqual(release.alpine_image("  # header\n\n" + dockerfile), image)
+        for invalid in ("", "ARG ALPINE_IMAGE=alpine:latest", "# ARG ALPINE_IMAGE=" + image):
+            with self.assertRaisesRegex(ValueError, "digest-pinned"):
+                release.alpine_image(invalid)
+
     def test_release_manifest_requires_unique_cpu_variants(self):
         descriptors = []
         for target in release.PLATFORMS:
