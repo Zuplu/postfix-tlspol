@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 """Prepare, apply, and publish a release from one immutable source revision."""
 
 import argparse

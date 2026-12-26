@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # postfix-tlspol
 
 [![GitHub Release](https://img.shields.io/github/v/release/Zuplu/postfix-tlspol)](https://github.com/Zuplu/postfix-tlspol/releases/latest) [![GitHub License](https://img.shields.io/github/license/Zuplu/postfix-tlspol)](https://github.com/Zuplu/postfix-tlspol/blob/main/LICENSE) [![CodeQL Badge](https://github.com/Zuplu/postfix-tlspol/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Zuplu/postfix-tlspol/actions/workflows/github-code-scanning/codeql/) [![Codacy Badge](https://app.codacy.com/project/badge/Grade/98f114fa07ac4daa89495e5248d4c76b)](https://app.codacy.com/gh/Zuplu/postfix-tlspol/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade) [![Automated Docker Build](https://img.shields.io/github/actions/workflow/status/Zuplu/postfix-tlspol/build-docker.yaml?branch=main&logo=docker&logoColor=white&label=Docker&color=%232496ED)](https://hub.docker.com/r/zuplu/postfix-tlspol/tags) [![Dependabot Badge](https://img.shields.io/badge/dependabot-enabled-0366D6?logo=dependabot&logoColor=white)](https://github.com/Zuplu/postfix-tlspol/actions/workflows/dependabot/dependabot-updates)
@@ -35,3 +40,7 @@ See the [UPKI documentation](https://github.com/rustls/upki) for installation an
 [![Grafana dashboard showing policy results, cache activity and service health with sample data](assets/postfix-tlspol-dashboard.png)](assets/README.md#import)
 
 [Download the dashboard](assets/grafana-postfix-tlspol-dashboard.json) · [Configure Prometheus](assets/README.md#prometheus-scrape) · [View releases](https://github.com/Zuplu/postfix-tlspol/releases)
+
+## License
+
+postfix-tlspol is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_LICENSES) for bundled components.

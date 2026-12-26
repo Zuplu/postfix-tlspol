@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # Cache management and monitoring
 
 [Overview](../README.md) · [Docker settings](docker.md#optional-settings) · [systemd configuration](systemd.md#configuration)

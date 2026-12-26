@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # systemd installation and configuration
 
 [Overview](../README.md) · [Docker installation](docker.md) · [Postfix integration](postfix.md)

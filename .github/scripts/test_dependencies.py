@@ -1,4 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 """Offline tests for the pinned UPKI input and the daily PR job."""
 import base64
 import hashlib

@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # TLS policy selection
 
 [Overview](../README.md) · [Socketmap verification](postfix.md#test-a-lookup) · [Cache settings](operations.md#prefetching)

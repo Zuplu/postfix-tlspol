@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 # Go, C and Rust share the release platform's CPU baseline.
 # Rust's generic CPU uses the Alpine target's ISA (ARMv7 hard-float or ARMv8-A).
 case "${TARGETPLATFORM:?Set TARGETPLATFORM explicitly}" in

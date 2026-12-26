@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # Docker deployment
 
 [Overview](../README.md) · [Upgrades and migration](#upgrade-an-existing-container) · [Postfix integration](postfix.md)

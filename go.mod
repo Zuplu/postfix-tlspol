@@ -1,3 +1,6 @@
+// Copyright (c) 2024-2026 Zuplu
+// SPDX-License-Identifier: MIT
+
 module github.com/Zuplu/postfix-tlspol
 
 go 1.27.5

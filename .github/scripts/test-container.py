@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 """Small offline smoke test; supply a locally loaded image for a compatible CPU."""
 import json
 from pathlib import Path
@@ -65,6 +67,7 @@ def check_unbound_migration(image, directory):
 
 def main(image):
     config = json.loads(docker("image", "inspect", image).stdout)[0]["Config"]
+    assert config["Labels"]["org.opencontainers.image.licenses"] == "MIT"
     assert config["User"] == "default"
     assert set(config["ExposedPorts"]) == {"8642/tcp"}
     assert config["Entrypoint"] == ["/entrypoint.sh"]
@@ -101,6 +104,9 @@ remote-control:''')
             version = json.loads((ROOT / "deployments/dependencies/upki.json").read_text())["version"]
             assert docker("exec", container, "upki", "--version").stdout.strip() == f"upki {version}"
             assert 'cache-dir = "/data/upki"' in docker("exec", container, "upki", "show-config").stdout
+            for name in ("LICENSE", "THIRD_PARTY_LICENSES"):
+                shipped = docker("exec", container, "/bin/busybox", "cat", "/usr/share/postfix-tlspol/" + name)
+                assert shipped.stdout == (ROOT / name).read_text(), name
             wait_for_fetch(container, 1)
             docker("exec", container, "sh", "-ec", """
                 test ! -w /tlspol-bin
@@ -110,8 +116,9 @@ remote-control:''')
                     test ! -e "/usr/bin/$program"
                     test ! -e "/usr/sbin/$program"
                 done
-                test -r /usr/share/postfix-tlspol/upki.LICENSE
-                test -s /usr/share/postfix-tlspol/upki-dependencies.txt
+                for notice in LICENSE.OpenSSL LICENSE.Unbound go-dependencies.txt upki-dependencies.txt; do
+                    test -s "/usr/share/postfix-tlspol/$notice"
+                done
                 test ! -e /usr/bin/cargo
                 test ! -e /usr/bin/rustc
                 test ! -e /usr/lib/rustlib

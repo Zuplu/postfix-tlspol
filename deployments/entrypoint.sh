@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 set -eu
 unbound_pid=""
 tlspol_pid=""

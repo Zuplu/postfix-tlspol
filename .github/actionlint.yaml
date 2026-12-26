@@ -1,3 +1,6 @@
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 # Hosted labels introduced after actionlint v1.7.12's built-in catalog.
 self-hosted-runner:
   labels:

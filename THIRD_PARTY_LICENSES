@@ -1,3 +1,20 @@
+Third-party licenses
+====================
+
+The Docker image stores notices in /usr/share/postfix-tlspol/.
+
+  go-dependencies.txt    Go runtime and vendored Go modules
+  LICENSE.OpenSSL        OpenSSL
+  LICENSE.Unbound        Unbound
+  upki-dependencies.txt  Rust dependencies of the UPKI CLI
+
+Standalone release archives include go-dependencies.txt alongside LICENSE.
+
+UPKI CLI
+--------
+
+https://github.com/rustls/upki
+
 Copyright (c) 2026 upki contributors
 
 Permission is hereby granted, free of charge, to any

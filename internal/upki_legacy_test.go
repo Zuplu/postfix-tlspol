@@ -1,5 +1,10 @@
 //go:build !go1.28
 
+/*
+ * Copyright (c) 2024-2026 Zuplu
+ * SPDX-License-Identifier: MIT
+ */
+
 package tlspol
 
 import (

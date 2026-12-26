@@ -1,9 +1,7 @@
 #!/bin/sh
-###################
-#
-#  MIT License
-#  Copyright (c) 2024-2026 Zuplu
-#
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 #  Calling this script with the env variable NOOPT=1
 #  will build a more compatible binary ("NOOPT=1 scripts/build.sh")
 #  (i. e. Go toolchain will build for x86_64-v1
@@ -37,7 +35,6 @@
 #      SYSTEMDUNITDIR=$PREFIX/usr/lib/systemd/system
 #      SYSTEMDOVERRIDEDIR=$PREFIX/etc/systemd/system
 #
-###################
 
 set -eu
 

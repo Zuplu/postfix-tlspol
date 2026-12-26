@@ -1,3 +1,6 @@
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # Verification runs on the builder, independently of the target architecture.
@@ -27,11 +30,18 @@ RUN PREFIX=/out NOTEST=1 scripts/build.sh build-only \
   && mkdir -p /out/usr/bin /out/usr/share/postfix-tlspol \
   && mv /out/bin/postfix-tlspol /out/usr/bin/ \
   && cp /inputs/deployments/dependencies/go.json /out/usr/share/postfix-tlspol/ \
-  && cp vendor/github.com/cpu/go-upki/LICENSE /out/usr/share/postfix-tlspol/go-upki.LICENSE \
   && rm -rf /out/bin /out/etc /out/var /root/.cache/go-build /src/build
+
+# Keep the toolchain and vendored module notices with the static executable.
+RUN set -eu; { \
+    printf 'Go runtime\n'; cat /usr/local/go/LICENSE; \
+    find vendor -type f \( -name LICENSE -o -name NOTICE -o -name COPYING \) | sort | \
+    while read -r file; do printf '\n%s\n' "$file"; cat "$file"; done; \
+  } > /out/usr/share/postfix-tlspol/go-dependencies.txt
 
 FROM scratch AS go-artifact
 COPY --from=go-build /out/usr/bin/postfix-tlspol /postfix-tlspol
+COPY --from=go-build /out/usr/share/ /usr/share/
 
 # B: native sources do not depend on application files or Go inputs.
 FROM source-tools AS native-sources
@@ -89,7 +99,7 @@ RUN set -eu; notices=/out/usr/share/postfix-tlspol/upki-dependencies.txt; \
 FROM scratch AS upki-artifact
 COPY --from=upki-build /out/usr/bin/upki /usr/bin/
 COPY --from=upki-build /out/usr/share/postfix-tlspol/upki-dependencies.txt /usr/share/postfix-tlspol/
-COPY --chmod=0644 deployments/dependencies/upki.LICENSE deployments/dependencies/upki.json /usr/share/postfix-tlspol/
+COPY --chmod=0644 deployments/dependencies/upki.json /usr/share/postfix-tlspol/
 
 # Supplement the image scanner with explicit static-library/toolchain provenance.
 FROM source-tools AS dependency-sbom
@@ -119,6 +129,7 @@ RUN sed -i -e 's/127\.0\.0\.1:8642/0.0.0.0:8642/' \
   && chmod 0644 /rootfs/etc/postfix-tlspol/config.yaml
 
 FROM scratch
+LABEL org.opencontainers.image.licenses="MIT"
 COPY --from=runtime-files /rootfs/ /
 # Keep application binaries separate from host package paths and writable state.
 COPY --from=go-build /out/usr/bin/ /tlspol-bin/
@@ -128,6 +139,7 @@ COPY --from=go-build /out/usr/share/ /usr/share/
 COPY --from=unbound-build /out/usr/share/ /usr/share/
 COPY --from=upki-artifact /usr/share/ /usr/share/
 COPY --from=dependency-sbom /dependencies.cdx.json /usr/share/postfix-tlspol/dependencies.cdx.json
+COPY --chmod=0644 LICENSE THIRD_PARTY_LICENSES /usr/share/postfix-tlspol/
 ENV PATH=/tlspol-bin:/bin XDG_CACHE_HOME=/data
 USER default
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

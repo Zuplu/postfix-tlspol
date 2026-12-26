@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2024-2026 Zuplu
+# SPDX-License-Identifier: MIT
+
 
 set -eu
 
@@ -12,8 +15,8 @@ else
   rst=""
 fi
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-ROOT_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+ROOT_DIR="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
 if ! command -v go > /dev/null 2>&1; then

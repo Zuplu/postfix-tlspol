@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 Zuplu
+SPDX-License-Identifier: MIT
+-->
+
 # Postfix integration
 
 [Overview](../README.md) · [Docker](docker.md) · [systemd](systemd.md)
