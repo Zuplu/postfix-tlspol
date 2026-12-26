@@ -60,4 +60,4 @@ On Linux, postfix-tlspol uses the first available `index.bin` and its associated
 
 New handshakes use updated filters without a restart. See [system cache provisioning](../README.md#standalone-upki-cache-updates) and [Docker cache updates](docker.md#upki-cache-updates).
 
-Go 1.27.5 builds use the vendored pure-Go checker. Go 1.28rc1 and later use native `crypto/tls` support. Setting `GODEBUG=tlsupki=0` disables native UPKI discovery. Neither checker downloads filters.
+For builds using Go 1.28 or later, `GODEBUG=tlsupki=0` disables automatic UPKI cache discovery.

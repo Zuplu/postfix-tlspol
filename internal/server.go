@@ -33,6 +33,7 @@ import (
 
 	"codeberg.org/miekg/dns"
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/sys/unix"
 )
 
 type CacheStruct struct {
@@ -283,43 +284,44 @@ var (
 	activeConnections sync.Map
 	cachePruneMu      sync.Mutex
 	cacheHitCounters  sync.Map
-	showVersion       = false
-	showLicense       = false
-	configFile        string
 	cliConnMode       = false
 	checkDanePolicy   = checkDane
 	checkMtaStsPolicy = checkMtaSts
 )
 
-func init() {
-	flag.BoolVar(&showVersion, "version", false, "Show version")
-	flag.BoolVar(&showLicense, "license", false, "Show LICENSE")
-	flag.StringVar(&configFile, "config", "/etc/postfix-tlspol/config.yaml", "Path to the config.yaml")
-	flag.String("query", "", "Query a domain")
-	flag.Bool("dump", false, "Dump cache with query counter")
-	flag.Bool("export", false, "Dump cache in postfix hash format")
-	flag.Bool("purge", false, "Manually clear the cache")
-}
-
 func StartDaemon(v string, licenseText string) error {
 	Version = v
-	curYear, _, _ := time.Now().Date()
 
-	flag.Parse()
+	flags := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
+	showVersion := flags.Bool("version", false, "Show version")
+	showLicense := flags.Bool("license", false, "Show LICENSE")
+	configFile := flags.String("config", "/etc/postfix-tlspol/config.yaml", "Path to the config.yaml")
+	flags.String("query", "", "Query a domain")
+	flags.Bool("dump", false, "Dump cache with query counter")
+	flags.Bool("export", false, "Dump cache in postfix hash format")
+	flags.Bool("purge", false, "Manually clear the cache")
+	flags.Parse(os.Args[1:])
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments, use postfix-tlspol -query DOMAIN for a lookup or -help for usage")
+	}
+	if flags.NFlag() == 0 {
+		flags.PrintDefaults()
+		return nil
+	}
 
-	if showVersion {
+	if *showVersion {
 		fmt.Printf("postfix-tlspol v%s\n", Version)
 		return nil
 	}
 
-	if showLicense {
+	if *showLicense {
 		fmt.Printf("%s\n", licenseText)
 		return nil
 	}
 
 	// Read config.yaml
 	var err error
-	config, err = loadConfig(configFile)
+	config, err = loadConfig(*configFile)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
@@ -335,17 +337,17 @@ func StartDaemon(v string, licenseText string) error {
 	}
 	slog.SetDefault(slog.New(handler))
 
-	flag.Visit(flagCliConnFunc)
+	flags.Visit(flagCliConnFunc)
 
 	if cliConnMode {
 		return cliErr
 	}
 
-	if len(os.Args) < 2 {
-		flag.PrintDefaults()
-		return nil
+	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS); err == nil {
+		return errors.New("refusing to start the daemon from a terminal, use postfix-tlspol -query DOMAIN for a lookup")
 	}
 
+	curYear, _, _ := time.Now().Date()
 	fmt.Fprintf(os.Stderr, "postfix-tlspol (c) 2024-%d Zuplu — v%s\nThis program is licensed under the MIT License.\n", curYear, Version)
 
 	if err := readEnv(); err != nil {
@@ -694,23 +696,44 @@ func (c *limitedConn) Close() error {
 }
 
 func listenConfiguredAddress(address string, permissions os.FileMode) (net.Listener, error) {
-	if strings.HasPrefix(address, "unix:") {
-		socketPath := address[5:]
-		err := os.Remove(socketPath)
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		l, err := net.Listen("unix", socketPath)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.Chmod(socketPath, permissions); err != nil {
-			l.Close()
-			return nil, err
-		}
-		return l, nil
+	path, unix := strings.CutPrefix(address, "unix:")
+	if !unix {
+		return net.Listen("tcp", address)
 	}
-	return net.Listen("tcp", address)
+	l, err := net.Listen("unix", path)
+	if errors.Is(err, syscall.EADDRINUSE) && staleUnixSocket(path) {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+		l, err = net.Listen("unix", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, permissions); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// A live listener (including one held by systemd) loses its address if
+// unlinked. Only reclaim a socket that refused a connection and hasn't changed.
+func staleUnixSocket(path string) bool {
+	before, err := os.Lstat(path)
+	if err != nil || before.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", path, 750*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return false
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return false
+	}
+	after, err := os.Lstat(path)
+	return err == nil && os.SameFile(before, after)
 }
 
 func closeListeners(toClose []net.Listener) {

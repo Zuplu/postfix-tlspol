@@ -7,6 +7,7 @@ package tlspol
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -37,43 +39,54 @@ func recordCliError(err error) {
 	}
 }
 
-func appendDialTarget(targets []dialTarget, seen map[string]struct{}, network string, address string) []dialTarget {
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return targets
+func socketmapTargets(server ServerConfig) []dialTarget {
+	// Socket activation can override server.address. Probe the usual defaults,
+	// excluding the dedicated HTTP listener even when it uses the default port.
+	targets := make([]dialTarget, 0, 4)
+	for _, address := range []string{server.Address, "unix:/run/postfix-tlspol/tlspol.sock", "127.0.0.1:8642", "localhost:8642"} {
+		if address == "" || address == server.MetricsAddress {
+			continue
+		}
+		target := dialTarget{"tcp", address}
+		if path, ok := strings.CutPrefix(address, "unix:"); ok {
+			target = dialTarget{"unix", path}
+		} else if matchesMetricsTCP(address, server.MetricsAddress) {
+			continue
+		}
+		if !slices.Contains(targets, target) {
+			targets = append(targets, target)
+		}
 	}
-	key := network + "|" + address
-	if _, exists := seen[key]; exists {
-		return targets
+	return targets
+}
+
+func matchesMetricsTCP(address, metrics string) bool {
+	if metrics == "" {
+		return false
 	}
-	seen[key] = struct{}{}
-	return append(targets, dialTarget{
-		network: network,
-		address: address,
-	})
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	mHost, mPort, err := net.SplitHostPort(metrics)
+	if err != nil || port != mPort {
+		return false
+	}
+	ip, mIP := net.ParseIP(host), net.ParseIP(mHost)
+	if mHost == "" || mIP.IsUnspecified() || (ip != nil && ip.Equal(mIP)) {
+		return true
+	}
+	// localhost may resolve to either loopback family.
+	return (strings.EqualFold(host, "localhost") && mIP.IsLoopback()) ||
+		(strings.EqualFold(mHost, "localhost") && ip.IsLoopback())
 }
 
 func dialConfiguredOrDetectedSocketmap() (net.Conn, string, error) {
-	seen := make(map[string]struct{})
-	targets := make([]dialTarget, 0, 4)
-
-	if strings.HasPrefix(config.Server.Address, "unix:") {
-		targets = appendDialTarget(targets, seen, "unix", config.Server.Address[5:])
-	} else {
-		targets = appendDialTarget(targets, seen, "tcp", config.Server.Address)
-	}
-
-	// Probe known defaults so CLI works with systemd socket activation
-	// even when server.address does not match the active listener(s).
-	targets = appendDialTarget(targets, seen, "unix", "/run/postfix-tlspol/tlspol.sock")
-	targets = appendDialTarget(targets, seen, "tcp", "127.0.0.1:8642")
-	targets = appendDialTarget(targets, seen, "tcp", "localhost:8642")
-
 	var (
 		lastErr  error
 		attempts []string
 	)
-	for _, t := range targets {
+	for _, t := range socketmapTargets(config.Server) {
 		attempts = append(attempts, t.network+":"+t.address)
 		conn, err := net.DialTimeout(t.network, t.address, 750*time.Millisecond)
 		if err == nil {
@@ -126,6 +139,9 @@ func cliQuery(conn net.Conn, value string) error {
 	raw, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return fmt.Errorf("read query response for %q: %w", value, err)
+	}
+	if bytes.HasPrefix(raw, []byte("HTTP/")) {
+		return fmt.Errorf("query domain %q: received HTTP from the socketmap endpoint, check server.address and server.metrics-address", value)
 	}
 	var result Result
 	if err := json.Unmarshal(raw, &result); err != nil {

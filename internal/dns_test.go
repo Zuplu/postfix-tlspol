@@ -7,10 +7,12 @@ package tlspol
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -231,14 +233,23 @@ func testPolicyDNSQueryRetriesTruncatedUDPOverTCP(t *testing.T, resolverHost str
 		_ = conn.Close()
 		listenAddress = netip.AddrPortFrom(peer.Addr(), 0).String()
 	}
-	packetConn, err := net.ListenPacket("udp", listenAddress)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tcpListener, err := net.Listen("tcp", packetConn.LocalAddr().String())
-	if err != nil {
+	// A dynamically assigned UDP port can already be in use by TCP.
+	var packetConn net.PacketConn
+	var tcpListener net.Listener
+	for attempt := 1; ; attempt++ {
+		var err error
+		packetConn, err = net.ListenPacket("udp", listenAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tcpListener, err = net.Listen("tcp", packetConn.LocalAddr().String())
+		if err == nil {
+			break
+		}
 		_ = packetConn.Close()
-		t.Fatal(err)
+		if attempt == 10 || !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatal(err)
+		}
 	}
 
 	udpServer := &dns.Server{PacketConn: packetConn, Handler: udpHandler}

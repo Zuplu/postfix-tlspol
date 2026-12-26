@@ -17,7 +17,7 @@ Repology tracks distribution packages. Installation paths and unit defaults may 
 
 ## Build from source
 
-The source installer requires Postfix, Git and Go 1.27.5 or later. It builds a position-independent executable (PIE) when a suitable C compiler and linker are available. Otherwise, it falls back to a static executable.
+The source installer requires Postfix, Git and Go 1.27.5 or later.
 
 ```sh
 git clone https://github.com/Zuplu/postfix-tlspol
@@ -25,19 +25,18 @@ cd postfix-tlspol
 sudo scripts/build.sh systemd
 ```
 
-The script installs both systemd units and starts postfix-tlspol. Omit the `systemd` argument for interactive installation.
-
-Verify the service and socket state.
+Check the service and run a policy lookup.
 
 ```sh
 systemctl status postfix-tlspol.service postfix-tlspol.socket
+postfix-tlspol -query gmail.com
 ```
 
 See [UPKI cache provisioning](../README.md#standalone-upki-cache-updates) and [Postfix integration](postfix.md).
 
 ## Configuration
 
-The service reads `/etc/postfix-tlspol/config.yaml`. The following excerpt covers the main settings. See the [default configuration](../configs/config.default.yaml) for the full list.
+Edit `/etc/postfix-tlspol/config.yaml`. See the [default configuration](../configs/config.default.yaml) for all settings.
 
 ```yaml
 server:
@@ -79,17 +78,19 @@ ListenStream=
 ListenStream=/run/postfix-tlspol/tlspol.sock
 ```
 
-Verify that the Postfix SMTP client can access the socket from its chroot, if applicable. Update the [Postfix socketmap address](postfix.md#using-a-unix-socket) and restart both units.
+Set `server.address` to `unix:/run/postfix-tlspol/tlspol.sock` and update the [Postfix socketmap address](postfix.md#using-a-unix-socket). If Postfix runs in a chroot, make sure the socket is accessible from inside it.
+
+Restart the socket and service in this order.
 
 ```sh
-sudo systemctl restart postfix-tlspol.socket postfix-tlspol.service
+sudo systemctl stop postfix-tlspol.service
+sudo systemctl restart postfix-tlspol.socket
+sudo systemctl start postfix-tlspol.service
 ```
 
 ### UPKI access
 
-The supplied service unit uses `DynamicUser=yes` and `ProtectHome=yes`. Store the [system cache](../README.md#standalone-upki-cache-updates) under `/var/cache/upki` so the service can read the filters without access to the updater’s home directory.
-
-The installer and daemon each log an informational message if both the `upki` command and cache index are absent. An externally provisioned index is sufficient to suppress the message.
+The systemd service uses `DynamicUser=yes` and cannot read home directories. Make the [system UPKI cache](../README.md#standalone-upki-cache-updates) readable under `/var/cache/upki`.
 
 ## Update from source
 

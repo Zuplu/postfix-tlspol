@@ -6,9 +6,14 @@
 package tlspol
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func init() {
@@ -18,6 +23,76 @@ func init() {
 		Dns: DnsConfig{
 			Address: &address,
 		},
+	}
+}
+
+func TestDuplicateStartPreservesUnixListener(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "map.sock")
+	active, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate, err := listenConfiguredAddress("unix:"+path, 0600)
+	if err == nil {
+		duplicate.Close()
+		t.Fatal("duplicate startup replaced a live socket")
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("duplicate startup: %v", err)
+	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+		t.Fatalf("live socket changed: %v", err)
+	}
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+}
+
+func TestListenRecoversStaleUnixSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stale.sock")
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := listenConfiguredAddress("unix:"+path, 0660)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0660 {
+		t.Fatalf("recovered socket: %v, %v", info, err)
+	}
+}
+
+func TestListenLeavesNonSocketsUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path + ".link", path} {
+		if listener, err := listenConfiguredAddress("unix:"+name, 0600); err == nil {
+			listener.Close()
+			t.Fatalf("replaced %s", name)
+		}
+		if data, err := os.ReadFile(name); err != nil || string(data) != "keep" {
+			t.Fatalf("changed %s: %v", name, err)
+		}
 	}
 }
 
