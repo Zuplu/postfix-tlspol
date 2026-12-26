@@ -1,3 +1,13 @@
+## What's Changed in v1.17.1 (2026-12-26)
+
+* ci: queue Docker builds per platform and allow more time for QEMU by @DragonWork
+* fix(license): align project headers and packages with MIT by @DragonWork
+* fix(cli): prevent accidental starts and protect live sockets by @DragonWork
+* build(docker): reuse native artifacts and simplify upgrades by @DragonWork
+* fix(release): allow comments before the Alpine image pin by @DragonWork
+
+**Full Changelog**: https://github.com/Zuplu/postfix-tlspol/compare/v1.17.0...v1.17.1
+
 ## What's Changed in v1.17.0 (2026-12-25)
 
 * build(deps): bump golang.org/x/crypto from 0.61.0 to 0.62.0 in the golang-x group (#255) by @dependabot[bot] in [#255](https://github.com/Zuplu/postfix-tlspol/pull/255)
