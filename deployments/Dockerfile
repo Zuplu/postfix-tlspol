@@ -65,6 +65,10 @@ COPY --from=native-sources /sources/unbound.tar.gz /sources/unbound.tar.gz
 COPY --from=native-sources /inputs/deployments/dependencies/ /inputs/deployments/dependencies/
 RUN sh /inputs/scripts/build-unbound.sh unbound
 
+FROM scratch AS unbound-artifact
+COPY --from=unbound-build /out/usr/sbin/ /usr/sbin/
+COPY --from=unbound-build /out/usr/share/ /usr/share/
+
 # Use the CLI's published Cargo.lock and the same verified OpenSSL as Unbound.
 FROM source-tools AS upki-source
 COPY deployments/dependencies/upki.json /inputs/deployments/dependencies/
@@ -131,12 +135,12 @@ RUN sed -i -e 's/127\.0\.0\.1:8642/0.0.0.0:8642/' \
 FROM scratch
 LABEL org.opencontainers.image.licenses="MIT"
 COPY --from=runtime-files /rootfs/ /
-# Keep application binaries separate from host package paths and writable state.
-COPY --from=go-build /out/usr/bin/ /tlspol-bin/
-COPY --from=unbound-build /out/usr/sbin/ /tlspol-bin/
+# CI supplies the three artifact stages as named contexts. Local builds produce them above.
+COPY --from=go-artifact /postfix-tlspol /tlspol-bin/postfix-tlspol
+COPY --from=unbound-artifact /usr/sbin/ /tlspol-bin/
 COPY --from=upki-artifact /usr/bin/ /tlspol-bin/
-COPY --from=go-build /out/usr/share/ /usr/share/
-COPY --from=unbound-build /out/usr/share/ /usr/share/
+COPY --from=go-artifact /usr/share/ /usr/share/
+COPY --from=unbound-artifact /usr/share/ /usr/share/
 COPY --from=upki-artifact /usr/share/ /usr/share/
 COPY --from=dependency-sbom /dependencies.cdx.json /usr/share/postfix-tlspol/dependencies.cdx.json
 COPY --chmod=0644 LICENSE THIRD_PARTY_LICENSES /usr/share/postfix-tlspol/

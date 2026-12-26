@@ -2,7 +2,8 @@
 # Copyright (c) 2024-2026 Zuplu
 # SPDX-License-Identifier: MIT
 
-"""Small offline smoke test; supply a locally loaded image for a compatible CPU."""
+"""Test a locally loaded image offline, optionally comparing its build artifacts."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -30,42 +31,59 @@ def wait_for_fetch(container, attempts):
     raise RuntimeError(f"Missing offline UPKI fetch attempt {attempts}")
 
 
-def check_unbound_migration(image, directory):
+def wait_healthy(container):
+    for _ in range(30):
+        state = json.loads(docker("inspect", container).stdout)[0]["State"]
+        if state.get("Health", {}).get("Status") == "healthy":
+            return
+        if not state["Running"]:
+            logs = docker("logs", container)
+            raise RuntimeError(logs.stdout + logs.stderr)
+        time.sleep(1)
+    raise RuntimeError("Container did not become healthy")
+
+
+def check_legacy_mount(image, directory, run):
     legacy = Path(directory) / "legacy"
     legacy.mkdir()
     legacy.chmod(0o755)
     key = legacy / "trusted-key.key"
-    original = (ROOT / "deployments/trusted-key.initial").read_bytes() + b"\n; legacy state\n"
+    original = (ROOT / "deployments/trusted-key.initial").read_bytes()
     key.write_bytes(original)
     key.chmod(0o644)
-    volume = docker("volume", "create").stdout.strip()
+    old = f"type=bind,source={legacy},target=/var/lib/unbound,readonly"
+    container = docker(*run, "-e", "TLSPOL_UPKI_FETCH=0", "--mount", old, image).stdout.strip()
     try:
-        run = ("run", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
-               "--volume", f"{volume}:/data")
-        old = ("--mount", f"type=bind,source={legacy},target=/var/lib/unbound,readonly")
-        first = docker(*run, *old, image, "--migrate-unbound")
-        assert "WARNING: The separate /var/lib/unbound" in first.stderr
-        assert "Migrated the Unbound DNSSEC trust anchor" in first.stderr
-        docker(*run, *old, "--entrypoint", "sh", image, "-ec", """
-            /bin/busybox cmp /data/unbound/trusted-key.key /var/lib/unbound/trusted-key.key
-            echo '; newer state' >> /data/unbound/trusted-key.key
-        """)
-        again = docker(*run, *old, image, "--migrate-unbound")
-        assert "Migrated" not in again.stderr
-        assert key.read_bytes() == original
-        detached = docker(*run, image, "--migrate-unbound")
-        assert "/var/lib/unbound" not in detached.stderr
-        docker(*run, "--entrypoint", "sh", image, "-ec", """
-            /bin/busybox grep -q '^; newer state$' /data/unbound/trusted-key.key
-            test "$(/bin/busybox stat -c %a /data/unbound)" = 700
-            test "$(/bin/busybox stat -c %a /data/unbound/trusted-key.key)" = 600
-            unbound-checkconf /etc/unbound/unbound.conf
-        """)
+        for start in (1, 2):
+            if start == 2:
+                docker("restart", "--time=15", container)
+            wait_healthy(container)
+            logs = docker("logs", container).stderr
+            assert logs.count("Remove the obsolete /var/lib/unbound mount") == start
+            assert logs.count("Imported the Unbound DNSSEC trust anchor") == 1
+            assert key.read_bytes() == original
+            docker("exec", container, "sh", "-ec", """
+                test "$(/bin/busybox stat -c %a /data/unbound)" = 700
+                test "$(/bin/busybox stat -c %a /data/unbound/trusted-key.key)" = 600
+            """)
     finally:
-        docker("volume", "rm", volume)
+        docker("rm", "-fv", container)
 
 
-def main(image):
+def check_artifacts(container, root):
+    programs = {
+        "postfix-tlspol": "go-artifact/postfix-tlspol",
+        "unbound": "unbound-artifact/usr/sbin/unbound",
+        "unbound-checkconf": "unbound-artifact/usr/sbin/unbound-checkconf",
+        "upki": "upki-artifact/usr/bin/upki",
+    }
+    for program, artifact in programs.items():
+        expected = hashlib.sha256((root / artifact).read_bytes()).hexdigest()
+        actual = docker("exec", container, "/bin/busybox", "sha256sum", "/tlspol-bin/" + program)
+        assert actual.stdout.split()[0] == expected, f"Image differs from {artifact}"
+
+
+def main(image, artifacts=None):
     config = json.loads(docker("image", "inspect", image).stdout)[0]["Config"]
     assert config["Labels"]["org.opencontainers.image.licenses"] == "MIT"
     assert config["User"] == "default"
@@ -73,7 +91,6 @@ def main(image):
     assert config["Entrypoint"] == ["/entrypoint.sh"]
     with tempfile.TemporaryDirectory(prefix="tlspol-container-test-") as directory:
         Path(directory).chmod(0o755)  # The Docker daemon may run as a separate unprivileged user.
-        check_unbound_migration(image, directory)
         # No public network: local SOA satisfies the existing readiness check.
         path = Path(directory) / "unbound.conf"
         text = (ROOT / "deployments/unbound.conf").read_text()
@@ -84,23 +101,19 @@ def main(image):
 remote-control:''')
         path.write_text(text)
         path.chmod(0o644)
-        container = docker("run", "-d", "--network=none", "--read-only", "--cap-drop=ALL",
-                           "-e", "TLSPOL_VERSION_CHECK=0",
-                           "--security-opt=no-new-privileges", "--pids-limit=256",
-                           "--volume", "/data",
-                           "--tmpfs", "/tmp:noexec,nosuid,nodev,size=16m",
-                           "--mount", f"type=bind,source={path},target=/etc/unbound/unbound.conf,readonly",
-                           "--health-interval=1s", "--health-start-period=1s", image).stdout.strip()
+        run = ("run", "-d", "--network=none", "--read-only", "--cap-drop=ALL",
+               "-e", "TLSPOL_VERSION_CHECK=0",
+               "--security-opt=no-new-privileges", "--pids-limit=256",
+               "--volume", "/data", "--tmpfs", "/tmp:noexec,nosuid,nodev,size=16m",
+               "--mount", f"type=bind,source={path},target=/etc/unbound/unbound.conf,readonly",
+               "--health-interval=1s", "--health-start-period=1s")
+        check_legacy_mount(image, directory, run)
+        container = docker(*run, image).stdout.strip()
         try:
-            for _ in range(30):
-                state = json.loads(docker("inspect", container).stdout)[0]["State"]
-                if state.get("Health", {}).get("Status") == "healthy":
-                    break
-                if not state["Running"]:
-                    raise RuntimeError(docker("logs", container).stdout + docker("logs", container).stderr)
-                time.sleep(1)
-            else:
-                raise RuntimeError("Container did not become healthy")
+            wait_healthy(container)
+            assert "/var/lib/unbound" not in docker("logs", container).stderr
+            if artifacts is not None:
+                check_artifacts(container, Path(artifacts))
             version = json.loads((ROOT / "deployments/dependencies/upki.json").read_text())["version"]
             assert docker("exec", container, "upki", "--version").stdout.strip() == f"upki {version}"
             assert 'cache-dir = "/data/upki"' in docker("exec", container, "upki", "show-config").stdout
@@ -134,8 +147,10 @@ remote-control:''')
             modules = docker("exec", container, "unbound-checkconf", "-o", "module-config", "/etc/unbound/unbound.conf").stdout
             assert "validator iterator" in modules, modules
             docker("exec", container, "nslookup", "-type=MX", "example.test", "127.0.0.1:8053")
-            query = docker("exec", container, "postfix-tlspol", "-config", "/etc/postfix-tlspol/config.yaml", "-query", "example.test").stdout
-            assert "TEMP" not in query, query
+            typo = docker("exec", container, "postfix-tlspol", "query", "example.test", check=False)
+            assert typo.returncode != 0 and "-query DOMAIN" in typo.stderr
+            query = docker("exec", container, "postfix-tlspol", "-query", "example.test").stdout
+            assert json.loads(query) and "TEMP" not in query, query
             anchor = docker("exec", container, "unbound-checkconf", "-o", "auto-trust-anchor-file", "/etc/unbound/unbound.conf").stdout
             assert anchor.strip() == "/data/unbound/trusted-key.key", anchor
             docker("exec", container, "sh", "-ec", "test ! -d /var/lib/unbound; test -s /data/unbound/trusted-key.key; test -w /data/unbound/trusted-key.key; test -r /etc/ssl/certs/ca-certificates.crt; test ! -e /sbin/apk; test ! -e /usr/local/go; test ! -e /usr/include; test ! -e /sources; test ! -e /work")
@@ -159,8 +174,8 @@ remote-control:''')
                 assert code != "0", f"Unexpected {process} exit was hidden"
         finally:
             docker("rm", "-fv", container)
-    print("Offline checks passed for Unbound migration, startup, health, UPKI retries and persistence, DNSSEC, DNS, application query, shutdown and child failures")
+    print("Offline checks passed for legacy mounts, startup, health, UPKI retries and persistence, DNSSEC, DNS, application query, shutdown and child failures")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

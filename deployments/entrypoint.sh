@@ -65,7 +65,7 @@ trap reload HUP
 anchor=/data/unbound/trusted-key.key
 legacy=/var/lib/unbound/trusted-key.key
 if [ -d /var/lib/unbound ]; then
-	echo "WARNING: The separate /var/lib/unbound mount is deprecated. Remove it after verifying migration to /data/unbound." >&2
+	echo "WARNING: Remove the obsolete /var/lib/unbound mount from docker run or Compose. Unbound stores its state in /data/unbound." >&2
 fi
 if [ -L /data/unbound ] || [ -L "$anchor" ]; then
 	echo "ERROR: Unbound state under /data must not use symbolic links." >&2
@@ -74,28 +74,18 @@ fi
 mkdir -p /data/unbound
 chmod 0700 /data/unbound
 if [ ! -s "$anchor" ]; then
-	source_key=/etc/unbound/trusted-key.initial
-	if [ -d /var/lib/unbound ] && [ ! -x /var/lib/unbound ]; then
-		echo "ERROR: Cannot access /var/lib/unbound to migrate the DNSSEC trust anchor." >&2
-		exit 1
-	fi
-	if [ -s "$legacy" ]; then
-		source_key="$legacy"
-	fi
-	# Keep the old volume intact. Publish only a complete copy on /data.
+	# Import only on first use. A missing or unreadable old mount is harmless.
 	tmp=$(/bin/busybox mktemp "$anchor.XXXXXX")
 	trap '/bin/busybox rm -f "$tmp"' EXIT
-	cp "$source_key" "$tmp"
+	if [ ! -L "$legacy" ] && [ -f "$legacy" ] && [ -r "$legacy" ] && [ -s "$legacy" ] && cp "$legacy" "$tmp"; then
+		echo "Imported the Unbound DNSSEC trust anchor from the old mount." >&2
+	else
+		cp /etc/unbound/trusted-key.initial "$tmp"
+	fi
 	mv "$tmp" "$anchor"
 	trap - EXIT
-	if [ "$source_key" = "$legacy" ]; then
-		echo "Migrated the Unbound DNSSEC trust anchor to $anchor." >&2
-	fi
 fi
 chmod 0600 "$anchor"
-if [ "${1:-}" = --migrate-unbound ]; then
-	exit 0
-fi
 
 # Upgrade from old container with persistent config.yaml
 if [ -e /data/config.yaml ]; then

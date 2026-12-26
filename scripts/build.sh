@@ -531,18 +531,7 @@ install_docker_app() {
   cd deployments || exit 1
 
   if command -v docker > /dev/null 2>&1; then
-    # Preserve the old mount for one read-only import before Compose replaces
-    # the previous container with the single-volume configuration.
-    previous=$(docker compose ps --all --quiet postfix-tlspol)
-    legacy=""
-    if [ -n "$previous" ]; then
-      legacy=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/unbound"}}{{if eq .Type "volume"}}{{.Name}}{{else if eq .Type "bind"}}{{.Source}}{{end}}{{end}}{{end}}' "$previous")
-    fi
     docker compose build
-    if [ -n "$legacy" ]; then
-      docker compose run --pull never --rm --no-deps -T \
-        --volume "$legacy:/var/lib/unbound:ro" postfix-tlspol --migrate-unbound
-    fi
     docker compose up --no-build --pull never -d
   else
     log_error "Docker not found."

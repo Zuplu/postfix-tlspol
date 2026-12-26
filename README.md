@@ -22,7 +22,7 @@ Both deployments bind to `127.0.0.1:8642` by default. Restrict access to the loc
 
 | Area | Documentation |
 | --- | --- |
-| Upgrades | [Docker volume migration](docs/docker.md#upgrade-an-existing-container) · [systemd updates](docs/systemd.md#update-from-source) |
+| Upgrades | [Docker updates](docs/docker.md#upgrade-an-existing-container) · [systemd updates](docs/systemd.md#update-from-source) |
 | Configuration | [Resolver and listeners](docs/systemd.md#configuration) · [Postfix socketmaps](docs/postfix.md#choose-the-socketmap) |
 | TLS policy | [Socketmap responses](docs/postfix.md#read-the-reply) · [Policy selection](docs/policies.md) |
 | Certificate revocation | [Standalone UPKI setup](#standalone-upki-cache-updates) · [Docker cache options](docs/docker.md#upki-cache-updates) |

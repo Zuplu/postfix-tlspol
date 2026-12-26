@@ -7,6 +7,19 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Branch pushes only smoke-test packaging. Tag pushes ignore path filters.
+    paths:
+      - .dockerignore
+      - LICENSE
+      - THIRD_PARTY_LICENSES
+      - .github/workflows/build-docker.yaml
+      - .github/scripts/dependencies.py
+      - .github/scripts/test-container.py
+      - configs/config.default.yaml
+      - deployments/**
+      - scripts/build.sh
+      - scripts/build-unbound.sh
+      - scripts/platform.sh
   workflow_dispatch:
     inputs:
       tag:
@@ -66,10 +79,11 @@ jobs:
       commit: ${{ steps.metadata.outputs.commit }}
       publish: ${{ steps.metadata.outputs.publish }}
       matrix: ${{ steps.platforms.outputs.matrix }}
+      smoke: ${{ steps.platforms.outputs.smoke }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.source_ref || inputs.tag || github.ref }}
+          ref: ${{ inputs.source_ref || inputs.tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -83,10 +97,15 @@ jobs:
       - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003
         with:
           driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
-      - name: Require every release platform in the pinned runtime base
+      - name: Select the smoke test or full release matrix
         id: platforms
         run: |
-          matrix="$(python3 .github/scripts/release.py docker-platforms)"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo 'smoke=true' >> "$GITHUB_OUTPUT"
+            matrix='{"include":[{"platform":"linux/amd64","qemu":false}]}'
+          else
+            matrix="$(python3 .github/scripts/release.py docker-platforms)"
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
       - name: Validate the exact release revision
         id: metadata
@@ -110,6 +129,8 @@ jobs:
 
   test:
     needs: metadata
+    # go-test.yaml already checks the same commit on a branch push.
+    if: needs.metadata.outputs.smoke != 'true'
     uses: ./.github/workflows/go-test.yaml
     with:
       source_ref: ${{ needs.metadata.outputs.commit }}
@@ -117,6 +138,9 @@ jobs:
 
   build:
     needs: [metadata, test]
+    if: >-
+      !cancelled() && needs.metadata.result == 'success' &&
+      (needs.test.result == 'success' || needs.metadata.outputs.smoke == 'true')
     runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
       contents: read
@@ -145,10 +169,13 @@ jobs:
       - name: Apply prepared release files
         if: inputs.prepared
         run: python3 .github/scripts/release.py apply "$RUNNER_TEMP/release/prepared-release.json"
-      - name: Select artifact name
+      - name: Identify the platform and shared native build inputs
         env:
           PLATFORM: ${{ matrix.platform }}
-        run: printf 'PLATFORM_ID=%s\n' "${PLATFORM//\//-}" >> "$GITHUB_ENV"
+          NATIVE_INPUTS: ${{ hashFiles('deployments/Dockerfile', '.dockerignore', 'scripts/platform.sh', 'scripts/build-unbound.sh', '.github/scripts/dependencies.py', 'deployments/dependencies/openssl.*') }}
+        run: |
+          echo "PLATFORM_ID=${PLATFORM//\//-}" >> "$GITHUB_ENV"
+          echo "NATIVE_KEY=${PLATFORM//\//-}-$NATIVE_INPUTS" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
         if: matrix.qemu
         with:
@@ -162,7 +189,7 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Cache the Go artifact independently
+      - name: Build the Go artifact
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
@@ -174,6 +201,7 @@ jobs:
           cache-from: type=gha,scope=go-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/go.json', 'go.mod', 'go.sum') }}
           cache-to: type=gha,mode=max,scope=go-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/go.json', 'go.mod', 'go.sum') }}
       - name: Package the standalone application
+        if: needs.metadata.outputs.smoke != 'true'
         env:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
@@ -186,6 +214,7 @@ jobs:
           cd "$RUNNER_TEMP/binaries"
           sha256sum "$name" > "$name.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: needs.metadata.outputs.smoke != 'true'
         with:
           name: binary-${{ env.PLATFORM_ID }}
           path: ${{ runner.temp }}/binaries/*
@@ -193,29 +222,47 @@ jobs:
           retention-days: 7
           compression-level: 0
           overwrite: true
-      - name: Cache the Unbound artifact independently
+      - name: Restore Unbound and its licenses
+        id: unbound
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/unbound-artifact
+          key: unbound-${{ env.NATIVE_KEY }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/nlnetlabs.asc') }}
+      - name: Build Unbound
+        if: steps.unbound.outputs.cache-hit != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: deployments/Dockerfile
-          target: unbound-build
+          target: unbound-artifact
           platforms: ${{ matrix.platform }}
-          outputs: type=cacheonly
-          cache-from: type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
-          cache-to: type=gha,mode=max,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
-      - name: Cache the UPKI CLI independently
+          outputs: type=local,dest=${{ runner.temp }}/unbound-artifact
+          # Keep OpenSSL layers across Unbound upgrades. Also read the old cache on migration.
+          cache-from: |
+            type=gha,scope=native-${{ env.PLATFORM_ID }}
+            type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
+          cache-to: type=gha,mode=max,scope=native-${{ env.PLATFORM_ID }}
+      - name: Restore UPKI and its dependency notices
+        id: upki
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upki-artifact
+          key: upki-${{ env.NATIVE_KEY }}-${{ hashFiles('deployments/dependencies/upki.json') }}
+      - name: Build UPKI
+        if: steps.upki.outputs.cache-hit != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: deployments/Dockerfile
           target: upki-artifact
           platforms: ${{ matrix.platform }}
-          outputs: type=cacheonly
+          outputs: type=local,dest=${{ runner.temp }}/upki-artifact
           cache-from: |
-            type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
             type=gha,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
-          cache-to: type=gha,mode=min,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
+            type=gha,scope=native-${{ env.PLATFORM_ID }}
+            type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
       - name: Assemble the selected platform
+        if: matrix.platform != 'linux/amd64' || needs.metadata.outputs.publish == 'true'
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         env:
@@ -223,17 +270,15 @@ jobs:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           platforms: ${{ matrix.platform }}
-          build-args: |
-            VERSION=${{ needs.metadata.outputs.version }}
           context: .
           file: deployments/Dockerfile
+          build-contexts: &artifacts |
+            go-artifact=${{ runner.temp }}/go-artifact
+            unbound-artifact=${{ runner.temp }}/unbound-artifact
+            upki-artifact=${{ runner.temp }}/upki-artifact
           push: ${{ needs.metadata.outputs.publish == 'true' }}
           sbom: generator=docker/buildkit-syft-scanner@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
           provenance: mode=max
-          cache-from: |
-            type=gha,scope=go-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/go.json', 'go.mod', 'go.sum') }}
-            type=gha,scope=unbound-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/unbound.json', 'deployments/dependencies/openssl.json') }}
-            type=gha,scope=upki-${{ env.PLATFORM_ID }}-${{ hashFiles('deployments/dependencies/upki.json', 'deployments/dependencies/openssl.json', 'scripts/platform.sh') }}
           labels: |
             org.opencontainers.image.title=postfix-tlspol
             org.opencontainers.image.source=https://github.com/Zuplu/postfix-tlspol
@@ -247,12 +292,12 @@ jobs:
           context: .
           file: deployments/Dockerfile
           platforms: linux/amd64
-          build-args: VERSION=${{ needs.metadata.outputs.version }}
+          build-contexts: *artifacts
           load: true
           tags: postfix-tlspol:check
       - name: Check startup, UPKI retries, DNS, application queries and shutdown offline
         if: matrix.platform == 'linux/amd64'
-        run: python3 .github/scripts/test-container.py postfix-tlspol:check
+        run: python3 .github/scripts/test-container.py postfix-tlspol:check "$RUNNER_TEMP"
       - name: Export digest
         if: needs.metadata.outputs.publish == 'true'
         env:
